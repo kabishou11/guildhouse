@@ -18,13 +18,47 @@ gateway only adds a provider-shaped front door and a way to collect the final su
 
 ## Authentication
 
-Every `/v1/*` route needs the owner token (the same token the WebUI, CLI and MCP client use):
+Every `/v1/*` route needs either the **owner token** (full admin — the same token the WebUI, CLI and MCP client
+use) or a **scoped gateway key** (`ghk_…`, issued for harnesses and scripts; see below):
 
-- `Authorization: Bearer <token>` (Anthropic SDK `auth_token` / most harnesses), or
-- `x-api-key: <token>` (Anthropic SDK `api_key`).
+- `Authorization: Bearer <token or ghk_key>` (Anthropic SDK `auth_token` / most harnesses), or
+- `x-api-key: <token or ghk_key>` (Anthropic SDK `api_key`).
 
-Failed attempts share the owner-token rate limiter. There is no anonymous access and no `/v1/*` fall-through to
-the WebUI. `GET /v1/health` is not part of the gateway; use `GET /api/v1/health` (public) for liveness.
+Failed attempts share the auth rate limiter. There is no anonymous access and no `/v1/*` fall-through to the
+WebUI. `GET /v1/health` is not part of the gateway; use `GET /api/v1/health` (public) for liveness.
+
+### Scoped gateway keys
+
+Gateway keys are accepted **only** on the `/v1/*` ingress — never on `/api/v1/*`, the WebUI or the CLI control
+plane. Only a SHA-256 hash is stored; the secret (`ghk_…`) is shown once at creation. Manage them with the CLI or
+the owner-token REST API:
+
+```sh
+guild --data ~/.guildhouse gateway keys
+guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor \
+  --max-budget 0.25 --max-wait 60
+guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
+```
+
+| REST route (owner token only) | Purpose |
+|---|---|
+| `GET /api/v1/gateway/keys` | List keys (metadata only: prefix, limits, last use; never the secret or hash) |
+| `POST /api/v1/gateway/keys` | Create `{name, allowed_agents?, max_budget_usd?, max_wait_s?}` → returns the secret once |
+| `PATCH /api/v1/gateway/keys/{id}` | Update `allowed_agents`, `max_budget_usd`, `max_wait_s`, `enabled` |
+| `DELETE /api/v1/gateway/keys/{id}` | Revoke a key (immediate `401`) |
+
+| Key field | Effect on `/v1/messages` and `/v1/chat/completions` |
+|---|---|
+| `allowed_agents` | Empty = all agents. Otherwise the key may only call listed agents: `GET /v1/models` is filtered to them, calls to any other agent return `403 permission_error` **before** any run/message is created, and `GET /v1/gateway/runs/{id}` hides runs of other agents (`403`). |
+| `max_budget_usd` | Per-call budget ceiling. Without a request budget the key ceiling becomes the run cap; a smaller `metadata.guildhouse.budget_usd` is honoured; a larger one is `403 permission_error`. |
+| `max_wait_s` | Wait ceiling (≤ 600). Clamps both the default wait and an explicit `metadata.guildhouse.wait_seconds`. |
+| `enabled` | `false` → every request with the key gets `401` until resumed. |
+
+For scoped keys the **verified key name is the caller**: `subject`/`origin_ref`/audit actor
+(`gateway:<name>`) use the key name and any self-declared `caller` header/metadata is ignored. Thread memory is
+namespaced per key (`<key name>:<thread_id>`), so two keys using the same `thread_id` never share memory; the
+owner token keeps its un-namespaced threads. Key creation/update/deletion is audited (`gateway_key.*`, never the
+secret) and successful calls update `last_used_at`.
 
 ## Request mapping
 
@@ -37,7 +71,7 @@ the WebUI. `GET /v1/health` is not part of the gateway; use `GET /api/v1/health`
 | `stream` | `true` returns Anthropic SSE events (see below). Default `false`. |
 | `max_tokens`, `temperature`, … | Ignored; the charter's budget (`max_output_tokens`, `max_turns`, `max_cost_usd`) governs the run. |
 | `metadata.thread_id` (or header `X-Guildhouse-Thread`) | Enables **thread memory** (see below) and is recorded as the message's `origin_ref`; echoed in the `X-Guildhouse-Thread` response header (ASCII only). Scope is `(agent, thread_id)`. |
-| `metadata.guildhouse.caller` (or header `X-Guildhouse-Caller`) | Self-declared label used in the message subject (`Gateway · <caller>`) and audit entry. Sanitized, ≤ 60 chars. Not an authentication boundary. |
+| `metadata.guildhouse.caller` (or header `X-Guildhouse-Caller`) | Self-declared label used in the message subject (`Gateway · <caller>`) and audit entry. Sanitized, ≤ 60 chars. Not an authentication boundary; ignored when a scoped gateway key authenticates (the key name wins). |
 | `metadata.guildhouse.budget_usd` | Optional per-run budget cap; must be positive and ≤ the agent's charter cap. |
 | `metadata.guildhouse.wait_seconds` | Optional wait budget override, `0–600`. Default: `GUILDHOUSE_GATEWAY_WAIT_S` (120 s). |
 
@@ -196,7 +230,8 @@ All gateway errors use the Anthropic error envelope:
 | HTTP | `error.type` | When |
 |---|---|---|
 | 400 | `invalid_request_error` | malformed JSON, bad model name, empty/too-long/unsupported messages, invalid metadata, budget above charter cap, agent paused |
-| 401 | `authentication_error` | missing/wrong token |
+| 401 | `authentication_error` | missing/wrong token or key, or a paused/deleted gateway key |
+| 403 | `permission_error` | scoped gateway key: agent not in `allowed_agents`, budget above `max_budget_usd`, or run snapshot of a disallowed agent |
 | 404 | `not_found_error` | unknown agent or run id |
 | 409 | `invalid_request_error` / `guildhouse_waiting_approval` / `guildhouse_cancelled` | paused agent / approval pending at deadline / run cancelled |
 | 413 | `request_too_large` | body > 256 KB |
@@ -229,6 +264,12 @@ curl -N http://127.0.0.1:8787/v1/messages \
 
 # model catalogue
 curl -s http://127.0.0.1:8787/v1/models -H "x-api-key: $TOKEN"
+
+# scoped key for a harness: only scout, max $0.25 per call, waits at most 60 s
+guild --data ~/.guildhouse gateway new release-bot --agent scout --max-budget 0.25 --max-wait 60
+curl -s http://127.0.0.1:8787/v1/messages \
+  -H "x-api-key: ghk_…" -H "content-type: application/json" \
+  -d '{"model":"agent:scout","messages":[{"role":"user","content":"Summarise src/queue.py."}]}'
 ```
 
 Anthropic Python SDK:
@@ -275,7 +316,8 @@ instead.
   it is not a vector store or shared team memory. For durable structured state across agents, use Topics
   (`topic_update`).
 - **Not token-by-token streaming.** Provider adapters are non-streaming; SSE events arrive after the run finishes.
-- **Single owner identity.** `caller` is a label, not an authenticated principal; multi-tenant callers are out of
-  scope for now.
+- **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget and wait
+  ceilings, and isolate thread namespaces, but there is no per-key rate limit (beyond the shared failed-auth
+  limiter), no per-key spend dashboard and no per-key model/provider routing.
 - **Single process.** One data directory belongs to one runtime; the gateway lives in the same process as the
   REST API and WebUI.

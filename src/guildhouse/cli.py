@@ -30,6 +30,7 @@ run_app = typer.Typer(no_args_is_help=True, help="Inspect and cancel runs.")
 approvals_app = typer.Typer(no_args_is_help=True, help="Human approval inbox.")
 msg_app = typer.Typer(no_args_is_help=True, help="Durable messages to agents.")
 audit_app = typer.Typer(no_args_is_help=True, help="Hash-chained audit log.")
+gateway_app = typer.Typer(no_args_is_help=True, help="Scoped API keys for the /v1 model-shaped gateway ingress.")
 app.add_typer(agent_app, name="agent")
 app.add_typer(team_app, name="team")
 app.add_typer(topic_app, name="topic")
@@ -39,6 +40,7 @@ app.add_typer(run_app, name="run")
 app.add_typer(approvals_app, name="approvals")
 app.add_typer(msg_app, name="msg")
 app.add_typer(audit_app, name="audit")
+app.add_typer(gateway_app, name="gateway")
 
 console = Console()
 
@@ -1193,6 +1195,102 @@ def trigger_rm(ctx: typer.Context, trigger_id: str = typer.Argument(...)) -> Non
     """Delete a trigger."""
     data = _call(ctx, "DELETE", f"/api/v1/triggers/{trigger_id}")
     _emit_json(data) if ctx.obj.json_out else console.print(f"Deleted trigger {data['removed']}.")
+
+
+# ----------------------------------------------------------- gateway keys
+@gateway_app.command("keys")
+def gateway_keys_ls(ctx: typer.Context) -> None:
+    """List scoped gateway keys (metadata only; secrets are never shown again)."""
+    data = _call(ctx, "GET", "/api/v1/gateway/keys")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Gateway keys")
+    table.add_column("id", style="dim")
+    table.add_column("name", style="bold")
+    table.add_column("prefix", style="dim")
+    table.add_column("allowed agents")
+    table.add_column("max budget", justify="right")
+    table.add_column("max wait", justify="right")
+    table.add_column("status")
+    table.add_column("last used", style="dim")
+    keys = data["keys"]
+    if not keys:
+        table.add_row("—", "(none)", "—", "—", "—", "—", "—", "—")
+    for k in keys:
+        table.add_row(
+            k["id"],
+            k["name"],
+            k["key_prefix"] + "…",
+            ", ".join(k["allowed_agents"]) or "all",
+            f"${k['max_budget_usd']:.2f}" if k["max_budget_usd"] is not None else "—",
+            f"{k['max_wait_s']:.0f}s" if k["max_wait_s"] is not None else "—",
+            "enabled" if k["enabled"] else "paused",
+            k["last_used_at"] or "never",
+        )
+    console.print(table)
+
+
+@gateway_app.command("new")
+def gateway_key_new(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help="Key name (2-40 chars, lowercase letters, digits, - or _)."),
+    agent: list[str] | None = typer.Option(None, "--agent", help="Allowed agent (repeatable; omit to allow all agents)."),  # noqa: B008
+    max_budget: float = typer.Option(None, "--max-budget", help="Per-call budget ceiling in USD."),
+    max_wait: float = typer.Option(None, "--max-wait", help="Wait ceiling in seconds (max 600)."),
+) -> None:
+    """Create a scoped gateway key. The secret is printed once."""
+    payload: dict[str, Any] = {"name": name}
+    if agent:
+        payload["allowed_agents"] = list(agent)
+    if max_budget is not None:
+        payload["max_budget_usd"] = max_budget
+    if max_wait is not None:
+        payload["max_wait_s"] = max_wait
+    data = _call(ctx, "POST", "/api/v1/gateway/keys", json=payload)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(
+        Panel(
+            "\n".join(
+                [
+                    f"id:      {data['id']}",
+                    f"name:    {data['name']}",
+                    f"agents:  {', '.join(data['allowed_agents']) or 'all'}",
+                    f"limits:  budget={('$' + format(data['max_budget_usd'], '.2f')) if data['max_budget_usd'] is not None else 'charter cap'} · wait={format(data['max_wait_s'], '.0f') + 's' if data['max_wait_s'] is not None else 'default'}",
+                    "",
+                    f"key:     {data['key']}",
+                    "",
+                    "Copy it now — only a hash is stored and it will not be shown again.",
+                    "Use it as x-api-key or Authorization: Bearer on POST /v1/messages and /v1/chat/completions.",
+                ]
+            ),
+            title="gateway key created",
+            border_style="cyan",
+        )
+    )
+
+
+@gateway_app.command("pause")
+def gateway_key_pause(ctx: typer.Context, key_id: str = typer.Argument(...)) -> None:
+    """Pause a gateway key (requests with it are rejected until resumed)."""
+    data = _call(ctx, "PATCH", f"/api/v1/gateway/keys/{key_id}", json={"enabled": False})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Paused gateway key {data['id']} ({data['name']}).")
+
+
+@gateway_app.command("resume")
+def gateway_key_resume(ctx: typer.Context, key_id: str = typer.Argument(...)) -> None:
+    """Resume a paused gateway key."""
+    data = _call(ctx, "PATCH", f"/api/v1/gateway/keys/{key_id}", json={"enabled": True})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Resumed gateway key {data['id']} ({data['name']}).")
+
+
+@gateway_app.command("rm")
+def gateway_key_rm(ctx: typer.Context, key_id: str = typer.Argument(...)) -> None:
+    """Delete (revoke) a gateway key."""
+    data = _call(ctx, "DELETE", f"/api/v1/gateway/keys/{key_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Deleted gateway key {data['removed']} ({data['name']}).")
 
 
 def main() -> None:

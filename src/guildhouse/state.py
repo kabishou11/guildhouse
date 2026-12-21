@@ -6,6 +6,7 @@ from .automations import AutomationService
 from .channels import ChannelService
 from .config import Config
 from .db import Database
+from .gateway_keys import GatewayKeyService
 from .org import OrgService
 from .providers import ProviderRouter
 from .providers.mock import ScriptFn
@@ -30,6 +31,7 @@ class AppState:
         self.service = Service(self.db, config, self.router)
         self.org = OrgService(self.db)
         self.topics = TopicService(self.db)
+        self.gateway_keys = GatewayKeyService(self.db)
         self.automations = AutomationService(self.db)
         self.channels = ChannelService(self.db, retry_base_s=config.outbox_retry_base_s)
         self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics, automations=self.automations, channels=self.channels)

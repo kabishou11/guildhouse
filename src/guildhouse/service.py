@@ -371,7 +371,7 @@ class Service:
         fts_add(conn, "message", msg_id, agent_id, None, subject or "Message", body)
         return msg_id
 
-    def _create_root_run_for_message(self, conn: sqlite3.Connection, msg: sqlite3.Row, cap_usd: float | None = None) -> dict[str, str]:
+    def _create_root_run_for_message(self, conn: sqlite3.Connection, msg: sqlite3.Row, cap_usd: float | None = None, actor: str = "owner") -> dict[str, str]:
         agent = conn.execute("SELECT * FROM agents WHERE id = ?", (msg["agent_id"],)).fetchone()
         if agent is None:
             raise NotFound("message recipient agent no longer exists")
@@ -454,7 +454,7 @@ class Service:
         )
         conn.execute("UPDATE search_fts SET session_id = ? WHERE kind = 'message' AND ref_id = ?", (session_id, msg["id"]))
         append_event(conn, session_id, "run.created", {"run_id": run_id, "agent": agent["name"], "agent_title": agent["title"], "kind": "root", "goal_preview": truncate(msg["body"], 160)}, run_id=run_id)
-        append_audit(conn, "owner", "run.created", "run", run_id, {"session_id": session_id, "agent": agent["name"], "kind": "root", "cap_usd": cap}, session_id=session_id)
+        append_audit(conn, actor, "run.created", "run", run_id, {"session_id": session_id, "agent": agent["name"], "kind": "root", "cap_usd": cap}, session_id=session_id)
         # External channel content is untrusted: surface instruction-injection flags on the run
         # itself so the timeline/outcome show them before the agent reads anything.
         if "origin" in msg.keys() and msg["origin"] == "channel":
@@ -472,6 +472,7 @@ class Service:
         subject: str = "Assignment",
         origin: str = "owner",
         origin_ref: str | None = None,
+        actor: str = "owner",
     ) -> dict[str, Any]:
         goal = (goal or "").strip()
         if len(goal) < 8:
@@ -509,9 +510,9 @@ class Service:
             audit_data: dict[str, Any] = {"to": agent["name"], "subject": subject[:200]}
             if origin != "owner":
                 audit_data.update({"origin": origin, "origin_ref": origin_ref})
-            append_audit(conn, "owner", "message.created", "message", msg_id, audit_data, session_id=None)
+            append_audit(conn, actor, "message.created", "message", msg_id, audit_data, session_id=None)
             msg = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
-            out = self._create_root_run_for_message(conn, msg, cap_usd=budget_usd)
+            out = self._create_root_run_for_message(conn, msg, cap_usd=budget_usd, actor=actor)
             return out
 
     def send_message_to_agent(

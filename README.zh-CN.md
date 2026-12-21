@@ -137,7 +137,7 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 81 个 pytest 用例覆盖单元逻辑、
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 83 个 pytest 用例覆盖单元逻辑、
 模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。两轮对抗式代码审查共发现 25 项问题，其中 24 项已修复并有回归测试，1 项为已文档化的平台限制（仅 POSIX），见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
@@ -158,7 +158,7 @@ $ uv run guild prove
 | **团队与 Topic** | 汇报线（每人最多一个上级、禁环）与协作组是显式的治理记录。**Topic** 是有完成边界的持久协调记录：唯一负责 Agent、参与者、带版本的 brief（summary / facts / next / limitations）、`waiting_on`、`result_ready`、证据链接与连续的因果活动日志。Agent 通过 `topic_update` 更新（负责 Agent 可改 brief/waiting/result；参与者只能加 note）。详见 [docs/team-and-topics.md](docs/team-and-topics.md)。 |
 | **自动化（Automations）** | **Schedule**（cron + 时区）每个时段只产生一条幂等 occurrence 消息（`schedule:<id>:<scheduled_at>`），错过只合并补一次、崩溃不重复；**Trigger** 支持 HMAC-SHA256 签名 Webhook（条件匹配、delivery id 去重、one-shot）与轮询 GitHub PR / Workflow Run，首次轮询只记基线、不为存量事件开跑。详见 [docs/automations.md](docs/automations.md)。 |
 | **渠道（Channels）** | 受治理的外部会话：Connection（mock / Slack / 飞书 / 签名 Webhook 桥）→ 会话**候选** → **Membership**（Agent、purpose、role、guidance、触发/回复/外发策略、trust domain；新建默认暂停）→ Inbox → 正常根 run → Outbox。外部正文以不可信信封进入；只有最终答复会被投递（默认 reply-only，proactive 需显式授权）；Outbox 带租约、3 次退避重试与手动重试。详见 [docs/channels.md](docs/channels.md)。 |
-| **网关入口（Gateway）** | 脱离 harness 的持久子代理，被当成“模型”来调用：`POST /v1/messages` 接受 Anthropic Messages 请求，`model="agent:<name>"`，转成持久 message + 受治理根 run，返回最终总结（非流式或 Anthropic SSE）。`POST /v1/chat/completions` 以 OpenAI 线格式暴露同一调用。`GET /v1/models` 列出 Agent；`GET /v1/gateway/runs/{id}` 收集异步或等待审批后的结果。`metadata.thread_id` 开启按线程的持久记忆（历史轮次以不可信信封注入上下文）。调用方的 `system`/`tools` 会被忽略——以宪章与其只读工具为准。详见 [docs/gateway.md](docs/gateway.md)。 |
+| **网关入口（Gateway）** | 脱离 harness 的持久子代理，被当成“模型”来调用：`POST /v1/messages` 接受 Anthropic Messages 请求，`model="agent:<name>"`，转成持久 message + 受治理根 run，返回最终总结（非流式或 Anthropic SSE）。`POST /v1/chat/completions` 以 OpenAI 线格式暴露同一调用。`GET /v1/models` 列出 Agent；`GET /v1/gateway/runs/{id}` 收集异步或等待审批后的结果。`metadata.thread_id` 开启按线程的持久记忆（历史轮次以不可信信封注入上下文）。受作用域的网关 Key（`ghk_…`）可把某个 harness 限制到指定 Agent，并带单次预算/等待上限与隔离的线程命名空间。调用方的 `system`/`tools` 会被忽略——以宪章与其只读工具为准。详见 [docs/gateway.md](docs/gateway.md)。 |
 
 ### 执行与崩溃语义
 
@@ -282,7 +282,7 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 `guildhouse_get_run`、`guildhouse_search`、`guildhouse_list_approvals`。**审批刻意不作为 MCP 工具暴露**——模型不能
 自己批准自己的敏感文件访问。详见 [docs/mcp.md](docs/mcp.md)。
 
-**网关入口（Anthropic Messages）。** 任何支持 Anthropic Messages API 的 harness 或 SDK 都能把持久 Agent 当模型来调用：把 base URL 指向 `http://127.0.0.1:8787`，带 owner token，`model="agent:<name>"`。`POST /v1/messages`（Anthropic Messages）或 `POST /v1/chat/completions`（OpenAI Chat Completions）会创建一条 `origin=gateway` 的持久消息与根 run，等待最终总结（或以 SSE 流式返回）；等待审批或超时会以结构化错误返回 run id，用 `GET /v1/gateway/runs/{id}` 取回结果。带上 `metadata.thread_id` 可获得持久的线程记忆（有界、包在不可信信封里）。调用方的 system prompt 与工具定义按设计被忽略——宪章就是系统提示，只有它自己的受治理只读工具。详见 [docs/gateway.md](docs/gateway.md)。
+**网关入口（Anthropic Messages）。** 任何支持 Anthropic Messages API 的 harness 或 SDK 都能把持久 Agent 当模型来调用：把 base URL 指向 `http://127.0.0.1:8787`，带 owner token，`model="agent:<name>"`。`POST /v1/messages`（Anthropic Messages）或 `POST /v1/chat/completions`（OpenAI Chat Completions）会创建一条 `origin=gateway` 的持久消息与根 run，等待最终总结（或以 SSE 流式返回）；等待审批或超时会以结构化错误返回 run id，用 `GET /v1/gateway/runs/{id}` 取回结果。带上 `metadata.thread_id` 可获得持久的线程记忆（有界、包在不可信信封里）。可用 `guild gateway new` 为每个 harness 签发受作用域的 `ghk_…` Key（Agent 白名单、预算/等待上限，`gateway pause`/`gateway rm` 撤销）。调用方的 system prompt 与工具定义按设计被忽略——宪章就是系统提示，只有它自己的受治理只读工具。详见 [docs/gateway.md](docs/gateway.md)。
 
 ---
 
@@ -306,7 +306,7 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 - **自动化**——cron **Schedule**（IANA 时区、幂等 occurrence、错过合并、可选预算上限）与 **Trigger**（HMAC Webhook 条件匹配 + delivery 去重；轮询 GitHub PR / Workflow Run，首次轮询只记基线）。[docs/automations.md](docs/automations.md)
 - **受治理渠道**——Slack、飞书/Lark、签名 Webhook 桥与离线 mock 模拟器；Membership 默认暂停；入站消息先验签、去重、包不可信信封并标记注入；只有最终答复会通过带租约与重试的 Outbox 发出。[docs/channels.md](docs/channels.md)
 - **加固**——公开的 25 项代码审查发现（24 项修复、1 项已文档化的仅 POSIX 限制）；Agent 消息链有界；只读工具移出写事务；
-  正则超时与扫描预算；schema v1→v6 自动迁移。
+  正则超时与扫描预算；schema v1→v7 自动迁移。
 
 **仍然刻意不做：** shell 或仓库写工具、网络外发工具、沙箱代码执行、多租户鉴权或多节点 worker、向量/语义记忆、
 Provider 流式输出、飞书加密事件、原生 Parall 适配、Telegram、供 Claude Code 直连的 Anthropic `/v1/messages`

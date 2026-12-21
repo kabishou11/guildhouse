@@ -102,21 +102,34 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         key = request.headers.get("x-api-key")
         return key.strip() if key else None
 
-    def require_gateway_auth(request: Request, *, openai: bool = False) -> None:
-        """The model-shaped ingress accepts the owner token as Bearer or x-api-key."""
+    def require_gateway_auth(request: Request, *, openai: bool = False) -> gateway_mod.GatewayPrincipal:
+        """The model-shaped ingress accepts the owner token or a scoped gateway key (Bearer or x-api-key)."""
         error_cls = OpenAIError if openai else GatewayError
         client = request.client.host if request.client else "local"
         if limiter.blocked(client):
             raise error_cls(429, "rate_limit_error", "too many failed authentication attempts; wait a minute")
-        if not token_matches(state.config.token, gateway_api_key(request)):
-            limiter.fail(client)
-            raise error_cls(
-                401,
-                "authentication_error",
-                "invalid or missing API key; use Authorization: Bearer <owner token> or x-api-key: <owner token>",
-                headers={"WWW-Authenticate": "Bearer"},
+        provided = gateway_api_key(request)
+        if token_matches(state.config.token, provided):
+            limiter.reset(client)
+            return gateway_mod.GatewayPrincipal(is_owner=True)
+        key_row = state.gateway_keys.authenticate(provided)
+        if key_row is not None:
+            limiter.reset(client)
+            return gateway_mod.GatewayPrincipal(
+                caller=key_row["name"],
+                key_id=key_row["id"],
+                allowed_agents=list(key_row["allowed_agents"] or []) or None,
+                max_budget_usd=key_row["max_budget_usd"],
+                max_wait_s=key_row["max_wait_s"],
+                is_owner=False,
             )
-        limiter.reset(client)
+        limiter.fail(client)
+        raise error_cls(
+            401,
+            "authentication_error",
+            "invalid or missing API key; use Authorization: Bearer <owner token or gateway key> or x-api-key: <owner token or gateway key>",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     # ------------------------------------------------------------- public
     @app.get("/api/v1/health")
@@ -596,14 +609,30 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     # -------------------------------------------------------------- gateway
     # Harness-independent persistent subagents as a model endpoint. The Anthropic
     # Messages shape lets any SDK/harness call `agent:<name>`; runs stay governed.
+    @app.get("/api/v1/gateway/keys", dependencies=[auth])
+    async def list_gateway_keys():
+        return {"keys": state.gateway_keys.list_keys()}
+
+    @app.post("/api/v1/gateway/keys", dependencies=[auth], status_code=201)
+    async def create_gateway_key(payload: dict[str, Any] = Body(...)):
+        return state.gateway_keys.create_key(payload)
+
+    @app.patch("/api/v1/gateway/keys/{key_id}", dependencies=[auth])
+    async def update_gateway_key(key_id: str, payload: dict[str, Any] = Body(...)):
+        return state.gateway_keys.update_key(key_id, payload)
+
+    @app.delete("/api/v1/gateway/keys/{key_id}", dependencies=[auth])
+    async def delete_gateway_key(key_id: str):
+        return state.gateway_keys.delete_key(key_id)
+
     @app.get("/v1/models")
     async def gateway_models(request: Request):
-        require_gateway_auth(request)
-        return gateway_mod.models_payload(state)
+        principal = require_gateway_auth(request)
+        return gateway_mod.models_payload(state, principal)
 
     @app.post("/v1/messages")
     async def gateway_messages(request: Request):
-        require_gateway_auth(request)
+        principal = require_gateway_auth(request)
         raw = await request.body()
         if len(raw) > gateway_mod.MAX_GATEWAY_BODY:
             raise GatewayError(413, "request_too_large", f"request body exceeds {gateway_mod.MAX_GATEWAY_BODY} bytes")
@@ -616,8 +645,8 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             thread_header=request.headers.get("x-guildhouse-thread"),
             caller_header=request.headers.get("x-guildhouse-caller"),
         )
-        out = gateway_mod.submit(state, req)
-        wait_s = gateway_mod.wait_seconds(state, req)
+        out = gateway_mod.submit(state, req, principal)
+        wait_s = gateway_mod.wait_seconds(state, req, principal)
         base_headers = {
             "X-Guildhouse-Run-Id": out["run_id"],
             "X-Guildhouse-Session-Id": out["session_id"],
@@ -640,7 +669,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.post("/v1/chat/completions")
     async def gateway_chat_completions(request: Request):
         """OpenAI Chat Completions-compatible ingress for the same persistent subagents."""
-        require_gateway_auth(request, openai=True)
+        principal = require_gateway_auth(request, openai=True)
         raw = await request.body()
         if len(raw) > gateway_mod.MAX_GATEWAY_BODY:
             raise OpenAIError(413, "request_too_large", f"request body exceeds {gateway_mod.MAX_GATEWAY_BODY} bytes")
@@ -654,10 +683,10 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
                 thread_header=request.headers.get("x-guildhouse-thread"),
                 caller_header=request.headers.get("x-guildhouse-caller"),
             )
-            out = gateway_mod.submit(state, req)
+            out = gateway_mod.submit(state, req, principal)
         except GatewayError as exc:
             raise OpenAIError(exc.status_code, exc.error_type, exc.message, extra=exc.extra, headers=exc.headers) from exc
-        wait_s = gateway_mod.wait_seconds(state, req)
+        wait_s = gateway_mod.wait_seconds(state, req, principal)
         base_headers = {
             "X-Guildhouse-Run-Id": out["run_id"],
             "X-Guildhouse-Session-Id": out["session_id"],
@@ -679,8 +708,11 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
 
     @app.get("/v1/gateway/runs/{run_id}")
     async def gateway_run(run_id: str, request: Request):
-        require_gateway_auth(request)
-        return await asyncio.to_thread(gateway_mod.snapshot, state, run_id)
+        principal = require_gateway_auth(request)
+        snap = await asyncio.to_thread(gateway_mod.snapshot, state, run_id)
+        if not principal.is_owner and principal.allowed_agents and snap["agent"] not in principal.allowed_agents:
+            raise GatewayError(403, "permission_error", f"this gateway key is not allowed to read runs of agent {snap['agent']!r}")
+        return snap
 
     # --------------------------------------------------------------- static
     static = _static_dir()

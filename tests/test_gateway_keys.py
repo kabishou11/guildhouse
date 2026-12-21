@@ -1,0 +1,239 @@
+"""Tests for scoped gateway API keys: auth boundary, agent allowlists, budget and wait ceilings, thread namespaces."""
+
+from __future__ import annotations
+
+import time
+
+import httpx
+
+from guildhouse import api as api_mod
+from guildhouse.prove import BASE_FILES, Env, agent_spec, call, check, final, turns, wait_run
+
+
+def _answer(text: str):
+    def script(messages, tools):
+        return final(text)
+
+    return script
+
+
+async def test_gateway_keys_crud_and_auth_boundaries():
+    scripts = {"gw-keys": _answer("Scoped key answer.")}
+    agents = [agent_spec("scout", "gw-keys"), agent_spec("other", "gw-keys")]
+    async with Env("gk1", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # create a scoped key (owner token only)
+            r = await client.post(
+                "/api/v1/gateway/keys",
+                headers=owner,
+                json={"name": "release-bot", "allowed_agents": ["scout"], "max_budget_usd": 0.5, "max_wait_s": 30},
+            )
+            check(r.status_code == 201, r.text)
+            created = r.json()
+            key_id, secret = created["id"], created["key"]
+            check(key_id.startswith("gky_") and secret.startswith("ghk_") and len(secret) >= 32, created)
+            check(created["key_prefix"] == secret[:12] and created["allowed_agents"] == ["scout"], created)
+            check(created["max_budget_usd"] == 0.5 and created["max_wait_s"] == 30 and created["enabled"] is True, created)
+            check(created["last_used_at"] is None, created)
+
+            # list never returns the secret or hash
+            r = await client.get("/api/v1/gateway/keys", headers=owner)
+            listed = r.json()["keys"]
+            check(len(listed) == 1 and listed[0]["id"] == key_id, listed)
+            check("key" not in listed[0] and "key_hash" not in listed[0] and secret not in r.text, listed[0])
+
+            # validation
+            dup = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "release-bot"})
+            check(dup.status_code == 409, dup.status_code)
+            for body, status in [
+                ({"name": "X"}, 400),
+                ({"name": "ok-name", "allowed_agents": ["ghost"]}, 404),
+                ({"name": "ok-name", "max_wait_s": 601}, 400),
+                ({"name": "ok-name", "max_budget_usd": -1}, 400),
+                ({"name": "ok-name", "max_budget_usd": True}, 400),
+                ({"name": "ok-name", "allowed_agents": "scout"}, 400),
+            ]:
+                rr = await client.post("/api/v1/gateway/keys", headers=owner, json=body)
+                check(rr.status_code == status, f"{body} → {rr.status_code} {rr.text[:160]}")
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={})
+            check(rr.status_code == 400, rr.status_code)
+            rr = await client.patch("/api/v1/gateway/keys/gky_missing", headers=owner, json={"enabled": False})
+            check(rr.status_code == 404, rr.status_code)
+
+            # gateway keys are rejected on the admin API, in both header styles
+            for headers in ({"x-api-key": secret}, {"Authorization": f"Bearer {secret}"}):
+                rr = await client.get("/api/v1/agents", headers=headers)
+                check(rr.status_code == 401, f"key on /api/v1 → {rr.status_code}")
+            rr = await client.post("/api/v1/gateway/keys", headers={"x-api-key": secret}, json={"name": "nope"})
+            check(rr.status_code == 401, rr.status_code)
+
+            # /v1/models is filtered by allowed agents for scoped keys
+            r = await client.get("/v1/models", headers={"x-api-key": secret})
+            ids = [m["id"] for m in r.json()["data"]]
+            check(ids == ["agent:scout"], f"scoped models {ids}")
+            r = await client.get("/v1/models", headers=owner)
+            check([m["id"] for m in r.json()["data"]] == ["agent:other", "agent:scout"], r.text)
+            rr = await client.get("/v1/models", headers={"x-api-key": "ghk_not-a-real-key"})
+            check(rr.status_code == 401 and rr.json()["error"]["type"] == "authentication_error", rr.text)
+
+            # scoped key calls its allowed agent; the verified key name overrides a spoofed caller label
+            r = await client.post(
+                "/v1/messages",
+                headers={"x-api-key": secret, "x-guildhouse-caller": "spoofed-caller", "x-guildhouse-thread": "t-1"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Answer with the scoped key please."}]},
+            )
+            check(r.status_code == 200 and r.json()["content"][0]["text"] == "Scoped key answer.", r.text)
+            run_id = r.headers["x-guildhouse-run-id"]
+            msg = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (run_id,))
+            check(msg["subject"] == "Gateway · release-bot" and msg["origin_ref"] == "release-bot:t-1", dict(msg))
+            created_audit = state.db.fetchall("SELECT * FROM audit_log WHERE subject_id = ? ORDER BY seq", (run_id,))
+            check(any(a["action"] == "run.created" and a["actor"] == "gateway:release-bot" for a in created_audit), [dict(a) for a in created_audit])
+            msg_audit = state.db.fetchone("SELECT * FROM audit_log WHERE action = 'message.created' AND subject_id = ?", (msg["id"],))
+            check(msg_audit["actor"] == "gateway:release-bot", dict(msg_audit))
+            check(state.gateway_keys.list_keys()[0]["last_used_at"] is not None, "last_used_at not updated")
+
+            # snapshot endpoint respects the allowlist
+            rr = await client.get(f"/v1/gateway/runs/{run_id}", headers={"x-api-key": secret})
+            check(rr.status_code == 200 and rr.json()["agent"] == "scout", rr.text)
+
+            # another agent is forbidden for this key (no run created), but visible to the owner
+            before = state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"]
+            rr = await client.post(
+                "/v1/messages",
+                headers={"x-api-key": secret},
+                json={"model": "agent:other", "messages": [{"role": "user", "content": "Try to reach the other agent."}]},
+            )
+            check(rr.status_code == 403 and rr.json()["error"]["type"] == "permission_error", rr.text)
+            check("not allowed to call agent" in rr.json()["error"]["message"], rr.text)
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before, "forbidden call created a run")
+            rr = await client.post("/v1/messages", headers=owner, json={"model": "agent:other", "messages": [{"role": "user", "content": "Owner calls the other agent."}]})
+            check(rr.status_code == 200, rr.text)
+            other_run = rr.headers["x-guildhouse-run-id"]
+            rr = await client.get(f"/v1/gateway/runs/{other_run}", headers={"x-api-key": secret})
+            check(rr.status_code == 403 and rr.json()["error"]["type"] == "permission_error", rr.text)
+            rr = await client.get(f"/v1/gateway/runs/{other_run}", headers=owner)
+            check(rr.status_code == 200, rr.text)
+
+            # pause → 401; resume → works; delete → 401 and gone
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"enabled": False})
+            check(rr.status_code == 200 and rr.json()["enabled"] is False, rr.text)
+            rr = await client.get("/v1/models", headers={"x-api-key": secret})
+            check(rr.status_code == 401, f"paused key → {rr.status_code}")
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"enabled": True, "allowed_agents": ["scout", "other"]})
+            check(rr.status_code == 200 and sorted(rr.json()["allowed_agents"]) == ["other", "scout"], rr.text)
+            rr = await client.post("/v1/messages", headers={"x-api-key": secret}, json={"model": "agent:other", "messages": [{"role": "user", "content": "Now allowed to call the other agent."}]})
+            check(rr.status_code == 200, rr.text)
+            rr = await client.delete(f"/api/v1/gateway/keys/{key_id}", headers=owner)
+            check(rr.status_code == 200 and rr.json()["removed"] == key_id, rr.text)
+            rr = await client.get("/v1/models", headers={"x-api-key": secret})
+            check(rr.status_code == 401, f"deleted key → {rr.status_code}")
+            rr = await client.delete(f"/api/v1/gateway/keys/{key_id}", headers=owner)
+            check(rr.status_code == 404, rr.status_code)
+            check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_key_limits_and_thread_namespaces():
+    seen: list[str] = []
+
+    def scout(messages, tools):
+        seen.append(str(messages[-1].get("content") or ""))
+        return final("Gateway scoped answer.")
+
+    def reader(messages, tools):
+        if turns(messages) == 0:
+            return call("read_file", {"path": "secrets/prod.env"})
+        return final("Reader done after approval.")
+
+    scripts = {"gw-limits": scout, "gw-reader": reader}
+    agents = [agent_spec("scout", "gw-limits"), agent_spec("reader", "gw-reader", tools=["read_file"])]
+    async with Env("gk2", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            key_a = (
+                await client.post(
+                    "/api/v1/gateway/keys",
+                    headers=owner,
+                    json={"name": "team-a", "allowed_agents": ["scout", "reader"], "max_budget_usd": 0.2, "max_wait_s": 0.6},
+                )
+            ).json()["key"]
+            key_b = (await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "team-b", "allowed_agents": ["scout"]})).json()["key"]
+            ha, hb = {"x-api-key": key_a}, {"x-api-key": key_b}
+
+            # per-call budget defaults to the key ceiling
+            r = await client.post("/v1/messages", headers={**ha, "x-guildhouse-thread": "budget-1"}, json={"model": "agent:scout", "messages": [{"role": "user", "content": "Call under the key budget ceiling."}]})
+            check(r.status_code == 200, r.text)
+            session = state.db.fetchone("SELECT s.budget_cap_usd FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(abs(float(session["budget_cap_usd"]) - 0.2) < 1e-9, dict(session))
+
+            # an explicit smaller budget is honoured; a larger one is rejected in both API shapes
+            r = await client.post("/v1/messages", headers=ha, json={"model": "agent:scout", "messages": [{"role": "user", "content": "Use a smaller explicit budget."}], "metadata": {"guildhouse": {"budget_usd": 0.1}}})
+            check(r.status_code == 200, r.text)
+            session = state.db.fetchone("SELECT s.budget_cap_usd FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(abs(float(session["budget_cap_usd"]) - 0.1) < 1e-9, dict(session))
+            r = await client.post("/v1/messages", headers=ha, json={"model": "agent:scout", "messages": [{"role": "user", "content": "Try to ask for a bigger budget."}], "metadata": {"guildhouse": {"budget_usd": 0.5}}})
+            check(r.status_code == 403 and r.json()["error"]["type"] == "permission_error" and "max_budget_usd" in r.text, r.text)
+            r = await client.post("/v1/chat/completions", headers=ha, json={"model": "agent:scout", "messages": [{"role": "user", "content": "Try to ask for a bigger budget."}], "metadata": {"guildhouse": {"budget_usd": 0.5}}})
+            check(r.status_code == 403 and r.json()["error"]["code"] == "permission_error" and "max_budget_usd" in r.text, r.text)
+
+            # the wait ceiling clamps even an explicit large wait_seconds (approval-gated run returns 409 quickly)
+            started = time.monotonic()
+            r = await client.post(
+                "/v1/messages",
+                headers=ha,
+                json={
+                    "model": "agent:reader",
+                    "messages": [{"role": "user", "content": "Inspect the sensitive env file for key names."}],
+                    "metadata": {"guildhouse": {"wait_seconds": 60}},
+                },
+            )
+            elapsed = time.monotonic() - started
+            check(r.status_code == 409 and r.json()["error"]["type"] == "guildhouse_waiting_approval", r.text[:200])
+            check(elapsed < 5.0, f"wait cap was not applied (elapsed {elapsed:.2f}s)")
+            for approval in state.service.list_approvals(status="pending"):
+                state.service.decide_approval(approval["id"], "approve", reason="key limits test", decided_by="owner")
+            state.runtime.wake()
+            check((await wait_run(state, r.json()["error"]["run_id"]))["run"]["status"] == "completed", "approved run did not finish")
+
+            # thread memory is namespaced per gateway key: team-a and team-b do not share memory on the same thread id
+            r = await client.post(
+                "/v1/messages",
+                headers={**ha, "x-guildhouse-thread": "shared"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "My code word is FALCON, remember it."}]},
+            )
+            check(r.status_code == 200 and r.headers.get("x-guildhouse-thread") == "shared", r.text)
+            msg_a = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(msg_a["origin_ref"] == "team-a:shared", dict(msg_a))
+            r = await client.post(
+                "/v1/messages",
+                headers={**ha, "x-guildhouse-thread": "shared"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "What did I ask you to remember?"}]},
+            )
+            check(r.status_code == 200, r.text)
+            check("Earlier in this gateway thread" in seen[-1] and "FALCON" in seen[-1], seen[-1][:400])
+            r = await client.post(
+                "/v1/messages",
+                headers={**hb, "x-guildhouse-thread": "shared"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "What did I ask you to remember?"}]},
+            )
+            check(r.status_code == 200, r.text)
+            check("Earlier in this gateway thread" not in seen[-1] and "FALCON" not in seen[-1], seen[-1][:400])
+            msg_b = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(msg_b["origin_ref"] == "team-b:shared" and msg_b["subject"] == "Gateway · team-b", dict(msg_b))
+            # the owner token keeps its own (un-namespaced) thread namespace
+            r = await client.post(
+                "/v1/messages",
+                headers={**owner, "x-guildhouse-thread": "shared"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Owner asks the same thread question."}]},
+            )
+            check(r.status_code == 200, r.text)
+            check("Earlier in this gateway thread" not in seen[-1], seen[-1][:300])
+            msg_o = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(msg_o["origin_ref"] == "shared", dict(msg_o))
+            check(state.service.audit_verify()["ok"], "audit chain broken")
