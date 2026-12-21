@@ -458,6 +458,18 @@ CREATE TABLE IF NOT EXISTS outbox_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox_messages(status, next_attempt_at);
 
+CREATE TABLE IF NOT EXISTS gateway_threads (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  thread_key TEXT NOT NULL,
+  turns TEXT NOT NULL DEFAULT '[]',
+  pending TEXT NOT NULL DEFAULT '{}',
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (agent_id, thread_key)
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   kind UNINDEXED,
   ref_id UNINDEXED,

@@ -10,7 +10,8 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - `GET /v1/models` lists every agent as `agent:<name>`; `GET /v1/gateway/runs/{run_id}` returns structured status, summary, pending approvals, artifacts and session usage for polling after an approval-gated `409 guildhouse_waiting_approval` or a `504 guildhouse_timeout`.
 - Owner-token auth via `Authorization: Bearer` or `x-api-key` (shared failed-attempt limiter); caller `system` prompts and `tools` are ignored by design (charter is the system prompt; only governed read-only tools exist).
 - `metadata.thread_id` / `X-Guildhouse-Thread` recorded as message `origin_ref` (correlation, not cross-call memory); `metadata.guildhouse.{caller, budget_usd, wait_seconds}` tune label, per-run cap and wait budget (`GUILDHOUSE_GATEWAY_WAIT_S`, default 120 s, 0–600).
-- New `gateway.py`, docs/gateway.md, 4 tests (79 total).
+- **Thread memory (schema v6)**: `metadata.thread_id` / `X-Guildhouse-Thread` now gives a durable per-`(agent, thread_id)` transcript in `gateway_threads`. Earlier exchanges are injected into later calls as an untrusted-wrapped `gateway-thread-memory` envelope (bounded to the last 6 turns / 6000 chars, skipped when the current request leaves no room); the clean request is parked atomically with the assignment and the exchange is recorded at root-run finalisation, so approval-gated and queued runs are remembered too. Failed/cancelled runs are dropped; memory is isolated per agent and thread.
+- New `gateway.py`, `migrations/v6.sql`, docs/gateway.md; 5 new tests (80 total).
 
 ## [0.2.0] — 2026-12-21
 

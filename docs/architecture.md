@@ -82,6 +82,7 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `memberships` | Conversation × agent contract: purpose/role/guidance, trigger/reply/outbound policies, trust domain, paused/active, version; unique `(channel, conversation)` |
 | `inbox_messages`, `outbox_messages` | Deduped inbound events and leased outbound deliveries (`queued`/`sending`/`sent`/`failed`, attempts, next_attempt_at, external ids) |
 | `schedules` | Cron schedules: `cron`, `timezone`, `prompt`, optional `budget_usd`, `enabled`, `next_run_at`, `last_run_at`, `last_message_id` |
+| `gateway_threads` | Per-`(agent, thread_id)` memory for gateway ingress (schema v6): `turns` (bounded user/assistant transcript, ≤ 6 turns / 6000 chars), `pending` (current requests awaiting finalisation), `turn_count` |
 | `triggers` | Webhook / GitHub triggers: `kind`, `config`, `secret`, `prompt_template`, `enabled`, `one_shot`, `state` (seen map, poll bookkeeping), `fire_count`, `last_fired_at` |
 | `search_fts` | FTS5 virtual table (`trigram`): `kind` (`message`/`report`/`artifact`/`topic`), `ref_id`, `agent_id`, `session_id`, `title`, `body` |
 
