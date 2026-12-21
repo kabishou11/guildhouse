@@ -293,6 +293,102 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     async def org():
         return state.service.org_graph()
 
+    # ------------------------------------------------------------------ team
+    @app.get("/api/v1/team", dependencies=[auth])
+    async def get_team():
+        return {"org": state.service.org_graph(), "relations": state.org.relations(), "groups": state.org.groups()}
+
+    @app.post("/api/v1/team/relations", dependencies=[auth], status_code=201)
+    async def add_relation(payload: dict[str, Any] = Body(...)):
+        out = state.org.add_relation(payload.get("parent", ""), payload.get("child", ""))
+        return {**out, "relations": state.org.relations()}
+
+    @app.delete("/api/v1/team/relations/{relation_id}", dependencies=[auth])
+    async def remove_relation(relation_id: str):
+        return state.org.remove_relation(relation_id)
+
+    @app.post("/api/v1/team/groups", dependencies=[auth], status_code=201)
+    async def create_group(payload: dict[str, Any] = Body(...)):
+        return state.org.create_group(payload)
+
+    @app.patch("/api/v1/team/groups/{group_id}", dependencies=[auth])
+    async def update_group(group_id: str, payload: dict[str, Any] = Body(...)):
+        return state.org.update_group(group_id, payload)
+
+    @app.delete("/api/v1/team/groups/{group_id}", dependencies=[auth])
+    async def delete_group(group_id: str):
+        return state.org.delete_group(group_id)
+
+    @app.post("/api/v1/team/groups/{group_id}/members", dependencies=[auth], status_code=201)
+    async def add_group_member(group_id: str, payload: dict[str, Any] = Body(...)):
+        agent = payload.get("agent")
+        responsibility = payload.get("responsibility", "")
+        if not isinstance(agent, str) or not isinstance(responsibility, str):
+            raise BadRequest("agent and responsibility must be strings")
+        return state.org.add_group_member(group_id, agent, responsibility)
+
+    @app.delete("/api/v1/team/groups/{group_id}/members/{agent_ref}", dependencies=[auth])
+    async def remove_group_member(group_id: str, agent_ref: str):
+        return state.org.remove_group_member(group_id, agent_ref)
+
+    # ---------------------------------------------------------------- topics
+    @app.get("/api/v1/topics", dependencies=[auth])
+    async def list_topics(status: str | None = None, limit: int = Query(100, ge=1, le=200)):
+        return {"topics": state.topics.list(status=status, limit=limit)}
+
+    @app.post("/api/v1/topics", dependencies=[auth], status_code=201)
+    async def create_topic(payload: dict[str, Any] = Body(...)):
+        return state.topics.create(payload)
+
+    @app.get("/api/v1/topics/{topic_id}", dependencies=[auth])
+    async def get_topic(topic_id: str):
+        return state.topics.get(topic_id)
+
+    @app.patch("/api/v1/topics/{topic_id}", dependencies=[auth])
+    async def update_topic(topic_id: str, payload: dict[str, Any] = Body(...)):
+        return state.topics.update_meta(topic_id, payload)
+
+    @app.post("/api/v1/topics/{topic_id}/brief", dependencies=[auth])
+    async def update_topic_brief(topic_id: str, payload: dict[str, Any] = Body(...)):
+        data = dict(payload)
+        if_version = data.pop("if_version", None)
+        if if_version is not None and (isinstance(if_version, bool) or not isinstance(if_version, int)):
+            raise BadRequest("if_version must be an integer")
+        return state.topics.update_brief(topic_id, data, if_version=if_version)
+
+    @app.post("/api/v1/topics/{topic_id}/waiting", dependencies=[auth])
+    async def set_topic_waiting(topic_id: str, payload: dict[str, Any] = Body(...)):
+        return state.topics.set_waiting(topic_id, payload.get("waiting_on", ""))
+
+    @app.post("/api/v1/topics/{topic_id}/result", dependencies=[auth])
+    async def topic_result_ready(topic_id: str, payload: dict[str, Any] = Body(default={})):
+        note = payload.get("note", "") if isinstance(payload, dict) else ""
+        return state.topics.mark_result_ready(topic_id, note or "")
+
+    @app.post("/api/v1/topics/{topic_id}/archive", dependencies=[auth])
+    async def archive_topic(topic_id: str):
+        return state.topics.set_status(topic_id, "archive")
+
+    @app.post("/api/v1/topics/{topic_id}/reopen", dependencies=[auth])
+    async def reopen_topic(topic_id: str):
+        return state.topics.set_status(topic_id, "reopen")
+
+    @app.post("/api/v1/topics/{topic_id}/participants", dependencies=[auth], status_code=201)
+    async def add_topic_participant(topic_id: str, payload: dict[str, Any] = Body(...)):
+        return state.topics.add_participant(topic_id, payload.get("agent", ""), payload.get("responsibility", ""))
+
+    @app.delete("/api/v1/topics/{topic_id}/participants/{agent_ref}", dependencies=[auth])
+    async def remove_topic_participant(topic_id: str, agent_ref: str):
+        return state.topics.remove_participant(topic_id, agent_ref)
+
+    @app.post("/api/v1/topics/{topic_id}/links", dependencies=[auth], status_code=201)
+    async def add_topic_link(topic_id: str, payload: dict[str, Any] = Body(...)):
+        return state.topics.add_link(topic_id, payload.get("kind", ""), payload.get("ref", ""), payload.get("label", ""))
+
+    @app.delete("/api/v1/topics/{topic_id}/links/{link_id}", dependencies=[auth])
+    async def remove_topic_link(topic_id: str, link_id: int):
+        return state.topics.remove_link(topic_id, link_id)
+
     # --------------------------------------------------------------- static
     static = _static_dir()
 

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .util import valid_agent_name
 
-BASE_TOOLS = ("list_files", "read_file", "search_text", "write_artifact", "delegate", "send_message")
+BASE_TOOLS = ("list_files", "read_file", "search_text", "write_artifact", "delegate", "send_message", "topic_update")
 READ_TOOLS = ("list_files", "read_file", "search_text")
 
 IGNORED_DIRS = {

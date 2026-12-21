@@ -19,6 +19,7 @@ TOOL_DESCRIPTIONS = {
     "write_artifact": "Create a deliverable in the managed artifact store (never edits the workspace).",
     "delegate": "Delegate a bounded read-only subtask to another agent. The child gets a fresh context with only your brief and returns a summary plus engine-collected evidence.",
     "send_message": "Queue a durable asynchronous message for another agent. Returns immediately.",
+    "topic_update": "Update a Topic you belong to: append a note, or (responsible agent only) revise the versioned brief, set waiting_on, or publish result_ready.",
 }
 
 
@@ -57,12 +58,31 @@ class SendMessageArgs(BaseModel):
     body: str = Field(min_length=1, max_length=8000)
 
 
+class TopicBriefPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    summary: str | None = Field(default=None, max_length=2000)
+    facts: str | None = Field(default=None, max_length=4000)
+    next: str | None = Field(default=None, max_length=2000)
+    limitations: str | None = Field(default=None, max_length=2000)
+
+
+class TopicUpdateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic_id: str = Field(min_length=4, max_length=80)
+    brief: TopicBriefPatch | None = None
+    waiting_on: str | None = Field(default=None, max_length=500)
+    result_ready: bool = False
+    note: str | None = Field(default=None, max_length=2000)
+    if_version: int | None = Field(default=None, ge=1)
+
+
 ARG_MODELS: dict[str, type[BaseModel]] = {
     "list_files": ListFilesArgs,
     "read_file": ReadFileArgs,
     "search_text": SearchTextArgs,
     "write_artifact": WriteArtifactArgs,
     "send_message": SendMessageArgs,
+    "topic_update": TopicUpdateArgs,
 }
 
 
@@ -220,8 +240,36 @@ def build_tool_schemas(tools: list[str], delegate_roles: list[str]) -> list[dict
                 },
             }
         )
+    if "topic_update" in tools:
+        schemas.append(
+            {
+                "name": "topic_update",
+                "description": TOOL_DESCRIPTIONS["topic_update"],
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["topic_id"],
+                    "properties": {
+                        "topic_id": {"type": "string"},
+                        "brief": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "summary": {"type": "string", "maxLength": 2000},
+                                "facts": {"type": "string", "maxLength": 4000},
+                                "next": {"type": "string", "maxLength": 2000},
+                                "limitations": {"type": "string", "maxLength": 2000},
+                            },
+                        },
+                        "waiting_on": {"type": "string", "maxLength": 500},
+                        "result_ready": {"type": "boolean"},
+                        "note": {"type": "string", "maxLength": 2000},
+                        "if_version": {"type": "integer", "minimum": 1},
+                    },
+                },
+            }
+        )
     return schemas
-
 
 @dataclass
 class ToolResult:

@@ -132,3 +132,7 @@ A child has **no other context**. A good brief is:
 
 The built-in system prompt explains these rules to the model and tells it that multiple delegate calls in one turn run
 in parallel. `delegate` is offered only when the charter declares roles; otherwise the model never sees the tool.
+
+Separately, `topic_update` lets an agent that belongs to a Topic add notes, and lets the responsible agent revise the
+versioned brief, set `waiting_on` or publish `result_ready`. Permissions are checked by the engine; see
+[team-and-topics.md](team-and-topics.md).

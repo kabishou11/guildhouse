@@ -43,10 +43,11 @@ flowchart LR
 | `policy.py` / `jail.py` | Charter & brief validation, scopes, sensitive paths; `O_NOFOLLOW` workspace jail and search |
 | `untrusted.py` | Nonce-tagged envelopes, tag escaping, injection flag scanner |
 | `providers/` | Normalized messages, OpenAI-compatible and Anthropic adapters, deterministic mock scripts |
-| `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction |
+| `org.py` / `topics.py` | Reporting lines, collaboration groups; versioned Topics with optimistic brief updates and agent-tool permissions |
+| `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE, auth, Origin enforcement, headers, rate limiter |
-| `cli.py` / `mcp_server.py` | Typer CLI; MCP stdio server (optional extra) |
+| `cli.py` / `mcp_server.py` | Typer CLI (`agent`, `team`, `topic`, `run`, `approvals`, `msg`, `audit`, `search`, `usage`); MCP stdio server (optional extra) |
 | `demo.py` / `prove.py` | Seeded offline demo; 12 invariant scenarios |
 
 ## Data model
@@ -68,7 +69,11 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `budget_trees` | One per session: `cap_usd`, `spent_usd`, `reserved_usd`, `stop_flag`, `stop_reason`, `warn_sent` |
 | `usage_ledger` | Settled cost per `llm_call_id` (unique): tokens, cost, `source` (`actual` / `unknown_estimate`) |
 | `audit_log` | Append-only receipts: `seq`, actor, action, subject, data, `prev_hash`, `hash`; UPDATE/DELETE triggers abort |
-| `search_fts` | FTS5 virtual table (`trigram`): `kind`, `ref_id`, `agent_id`, `session_id`, `title`, `body` |
+| `org_relations` | Reporting lines: `parent_agent_id`, `child_agent_id` (unique child = one manager), timestamps |
+| `collaboration_groups`, `group_members` | Named cross-functional groups with per-member `responsibility` |
+| `topics` | Coordination records: title/purpose/completion boundary, responsible agent, status, versioned brief columns, `waiting_on`, `result_ready_version`, timestamps |
+| `topic_participants`, `topic_links`, `topic_activity` | Topic membership, evidence links, contiguous causal log (`UNIQUE(topic_id, seq)`) |
+| `search_fts` | FTS5 virtual table (`trigram`): `kind` (`message`/`report`/`artifact`/`topic`), `ref_id`, `agent_id`, `session_id`, `title`, `body` |
 
 ## Run lifecycle
 

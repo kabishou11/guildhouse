@@ -4,10 +4,12 @@ from typing import Any
 
 from .config import Config
 from .db import Database
+from .org import OrgService
 from .providers import ProviderRouter
 from .providers.mock import ScriptFn
 from .runtime import Runtime
 from .service import Service
+from .topics import TopicService
 
 
 class AppState:
@@ -24,7 +26,9 @@ class AppState:
         self.db = Database(config.db_path)
         self.router = ProviderRouter(config, mock_scripts, transports)
         self.service = Service(self.db, config, self.router)
-        self.runtime = Runtime(self.db, config, self.service, self.router)
+        self.org = OrgService(self.db)
+        self.topics = TopicService(self.db)
+        self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics)
         self._closed = False
 
     async def start(self) -> None:

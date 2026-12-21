@@ -89,6 +89,32 @@ guild --data ~/.guildhouse audit export --out guildhouse-audit.ndjson
 guild --data ~/.guildhouse status
 ```
 
+### Team, groups and topics
+
+```sh
+guild --data ~/.guildhouse team ls
+guild --data ~/.guildhouse team relate chief scout            # scout reports to chief
+guild --data ~/.guildhouse team unrelate rel_…
+guild --data ~/.guildhouse team group-new release-crew --purpose "Ship releases"
+guild --data ~/.guildhouse team group-add grp_… scout --responsibility "verifies queue changes"
+guild --data ~/.guildhouse team group-rm grp_… scout
+guild --data ~/.guildhouse team group-del grp_…
+
+guild --data ~/.guildhouse topic ls [--status active|waiting|resolved|archived]
+guild --data ~/.guildhouse topic new "Release 0.2 readiness" \
+  --responsible chief --purpose "Coordinate readiness checks" --completion "Lead publishes verified brief" \
+  --summary "Kickoff" --participant "scout::runs the checklist"
+guild --data ~/.guildhouse topic show tpc_…
+guild --data ~/.guildhouse topic brief tpc_… --summary "Checklist complete" --if-version 1
+guild --data ~/.guildhouse topic waiting tpc_… "auditor sign-off"
+guild --data ~/.guildhouse topic result tpc_… --note "Sign-off attached"
+guild --data ~/.guildhouse topic link tpc_… --kind url --ref https://example.test/… --label "Checklist"
+guild --data ~/.guildhouse topic archive tpc_… | topic reopen tpc_…
+```
+
+Participant removal, link removal and topic metadata edits use the REST API / UI (documented in
+[team-and-topics.md](team-and-topics.md)).
+
 ## Demo data directory
 
 `guild demo --data ~/.guildhouse` stores its state under `~/.guildhouse/demo`. Use that path for control commands,

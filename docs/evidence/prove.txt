@@ -2,16 +2,16 @@
 ┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃    ┃ Scenario                ┃  ms ┃ Evidence                                                                                           ┃
 ┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ ✓  │ happy_path_isolation    │  45 │ 3-run tree completed; 1 artifact; children saw only their briefs                                   │
-│ ✓  │ parallel_fanout         │  42 │ both children reached the async barrier concurrently                                               │
-│ ✓  │ path_jail               │  42 │ 3 escapes denied, sensitive search skipped, valid read kept                                        │
-│ ✓  │ approval_gate           │ 116 │ suspend → approve → resume; deny yields honest error; double decision rejected                     │
-│ ✓  │ scope_depth_inheritance │  43 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                 │
-│ ✓  │ budget_hard_stop        │  41 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                       │
-│ ✓  │ crash_recovery          │ 132 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls  │
-│ ✓  │ cancel_cascade          │ 641 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                │
+│ ✓  │ happy_path_isolation    │  44 │ 3-run tree completed; 1 artifact; children saw only their briefs                                   │
+│ ✓  │ parallel_fanout         │  44 │ both children reached the async barrier concurrently                                               │
+│ ✓  │ path_jail               │  44 │ 3 escapes denied, sensitive search skipped, valid read kept                                        │
+│ ✓  │ approval_gate           │ 121 │ suspend → approve → resume; deny yields honest error; double decision rejected                     │
+│ ✓  │ scope_depth_inheritance │  45 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                 │
+│ ✓  │ budget_hard_stop        │  43 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                       │
+│ ✓  │ crash_recovery          │ 135 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls  │
+│ ✓  │ cancel_cascade          │ 640 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                │
 │ ✓  │ untrusted_envelope      │  44 │ envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence           │
-│ ✓  │ audit_chain_and_seq     │  47 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                           │
-│ ✓  │ search_cjk_english      │  44 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                   │
-│ ✓  │ api_auth_and_artifacts  │ 187 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated │
+│ ✓  │ audit_chain_and_seq     │  51 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                           │
+│ ✓  │ search_cjk_english      │  46 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                   │
+│ ✓  │ api_auth_and_artifacts  │ 194 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated │
 └────┴─────────────────────────┴─────┴────────────────────────────────────────────────────────────────────────────────────────────────────┘
