@@ -19,16 +19,7 @@ import type { BudgetTree, Flag, RunStatus } from '../types'
 
 // ------------------------------------------------------------------ logo
 export function Logo({ size = 34 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
-      <rect width="64" height="64" rx="14" fill="#181511" />
-      <path d="M13 51V28L32 13l19 15v23" fill="none" stroke="#f2ecdf" strokeWidth="4" strokeLinejoin="round" />
-      <path d="M23 51V37h18v14" fill="none" stroke="#f2ecdf" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="32" cy="31" r="4.5" fill="#d5472a" />
-      <circle cx="21" cy="30" r="2.6" fill="#f2ecdf" />
-      <circle cx="43" cy="30" r="2.6" fill="#f2ecdf" />
-    </svg>
-  )
+  return <img src="/logo.png" width={size} height={size} alt="" aria-hidden="true" draggable={false} className="shrink-0 select-none rounded-[22%]" />
 }
 
 // --------------------------------------------------------------- status
