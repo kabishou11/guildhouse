@@ -18,6 +18,7 @@ import math
 import re
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from .service import BadRequest, Conflict, NotFound, ServiceError
@@ -59,6 +60,13 @@ class GatewayError(Exception):
 
     def payload(self) -> dict[str, Any]:
         return {"type": "error", "error": {"type": self.error_type, "message": self.message, **self.extra}}
+
+
+class OpenAIError(GatewayError):
+    """An error rendered in the OpenAI API error envelope."""
+
+    def payload(self) -> dict[str, Any]:
+        return {"error": {"message": self.message, "type": self.error_type, "param": None, "code": self.error_type, **self.extra}}
 
 
 def _invalid(message: str) -> GatewayError:
@@ -152,6 +160,7 @@ class GatewayRequest:
     budget_usd: float | None
     wait_s: float | None
     stream: bool
+    api: str = "anthropic"
 
 
 def _clean_label(value: Any, name: str, *, limit: int) -> str | None:
@@ -163,29 +172,117 @@ def _clean_label(value: Any, name: str, *, limit: int) -> str | None:
     return cleaned or None
 
 
-def parse_request(payload: Any, *, thread_header: str | None = None, caller_header: str | None = None) -> GatewayRequest:
-    if not isinstance(payload, dict):
-        raise _invalid("request body must be a JSON object")
-    model = payload.get("model")
-    if not isinstance(model, str) or not model.strip():
+def _openai_content_text(content: Any, where: str) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for i, part in enumerate(content):
+            if isinstance(part, str):
+                parts.append(part)
+                continue
+            if not isinstance(part, dict):
+                raise _invalid(f"{where}[{i}] must be an object or string")
+            ptype = part.get("type")
+            if ptype in ("text", "input_text", "output_text"):
+                text = part.get("text")
+                if not isinstance(text, str):
+                    raise _invalid(f"{where}[{i}].text must be a string")
+                parts.append(text)
+            elif ptype in ("thinking", "reasoning"):
+                continue
+            else:
+                raise _invalid(f"{where}[{i}]: unsupported content part type {ptype!r} (text only)")
+        return "\n".join(parts)
+    raise _invalid(f"{where} must be a string or a list of content parts")
+
+
+def flatten_openai_messages(messages: Any) -> str:
+    """Turn OpenAI chat turns into one bounded brief for the subagent."""
+    if not isinstance(messages, list) or not messages:
+        raise _invalid("messages must be a non-empty list")
+    if len(messages) > 80:
+        raise _invalid("messages must contain at most 80 items")
+    parts: list[tuple[str, str]] = []
+    for i, message in enumerate(messages):
+        where = f"messages[{i}]"
+        if not isinstance(message, dict):
+            raise _invalid(f"{where} must be an object")
+        role = message.get("role")
+        if role in ("system", "developer"):
+            continue  # the charter is the system prompt; caller system/developer text is not forwarded
+        if role not in ("user", "assistant", "tool"):
+            raise _invalid(f"{where}.role must be 'user', 'assistant', 'tool', 'system' or 'developer'")
+        text = _openai_content_text(message.get("content"), f"{where}.content").strip()
+        if role == "tool":
+            if text:
+                parts.append(("user", f"[tool_result] {text}"))
+            continue
+        if role == "assistant":
+            lines: list[str] = []
+            if text:
+                lines.append(text)
+            tool_calls = message.get("tool_calls")
+            if tool_calls is not None:
+                if not isinstance(tool_calls, list):
+                    raise _invalid(f"{where}.tool_calls must be a list")
+                for call in tool_calls[:20]:
+                    if not isinstance(call, dict):
+                        continue
+                    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                    name = str(fn.get("name") or "tool")[:80]
+                    args = fn.get("arguments")
+                    if isinstance(args, str):
+                        raw = args
+                    else:
+                        try:
+                            raw = json.dumps(args, ensure_ascii=False, sort_keys=True)
+                        except (TypeError, ValueError):
+                            raw = str(args)
+                    lines.append(f"[tool_use {name}] {raw[:800]}")
+            if lines:
+                parts.append(("assistant", "\n".join(lines)))
+            continue
+        if text:
+            parts.append(("user", text))
+    if not parts:
+        raise _invalid("messages contain no text")
+    if len(parts) == 1 and parts[0][0] == "user":
+        return parts[0][1]
+    return "\n\n".join(f"{role}: {text}" for role, text in parts)
+
+
+def _parse_model(model_raw: Any) -> tuple[str, str]:
+    if not isinstance(model_raw, str) or not model_raw.strip():
         raise _invalid("model is required, e.g. 'agent:scout' (see GET /v1/models)")
-    model = model.strip()
+    model = model_raw.strip()
     if not model.startswith("agent:"):
         raise _invalid("model must be 'agent:<name>' (see GET /v1/models)")
     agent_ref = model[len("agent:"):].strip()
     if not agent_ref or len(agent_ref) > 64:
         raise _invalid("model must be 'agent:<name>' (see GET /v1/models)")
-    stream = payload.get("stream", False)
-    if not isinstance(stream, bool):
-        raise _invalid("stream must be a boolean")
-    goal = flatten_messages(payload.get("messages"))
+    return model, agent_ref
+
+
+def _parse_goal(goal: str) -> str:
     if len(goal) < 8:
         raise _invalid("message must contain at least 8 characters of text")
     if len(goal) > MAX_GOAL_CHARS:
         raise _invalid(
             f"message text is {len(goal)} characters; the subagent brief limit is {MAX_GOAL_CHARS} — trim or summarise the conversation"
         )
+    return goal
 
+
+def _parse_meta(
+    payload: dict[str, Any],
+    thread_header: str | None,
+    caller_header: str | None,
+    *,
+    fallback_caller: str | None = None,
+) -> tuple[str | None, str, float | None, float | None]:
     metadata = payload.get("metadata")
     if metadata is None:
         metadata = {}
@@ -212,6 +309,8 @@ def parse_request(payload: Any, *, thread_header: str | None = None, caller_head
     caller_raw = gh_meta.get("caller") if gh_meta.get("caller") is not None else metadata.get("caller")
     if caller_raw is None and caller_header:
         caller_raw = caller_header.strip() or None
+    if caller_raw is None and fallback_caller:
+        caller_raw = fallback_caller.strip() or None
     caller = _clean_label(caller_raw, "caller", limit=60) or "harness"
 
     budget_usd: float | None = None
@@ -222,7 +321,19 @@ def parse_request(payload: Any, *, thread_header: str | None = None, caller_head
     wait_s: float | None = None
     if gh_meta.get("wait_seconds") is not None:
         wait_s = _number(gh_meta["wait_seconds"], "metadata.guildhouse.wait_seconds", minimum=0.0, maximum=MAX_WAIT_S)
+    return thread_id, caller, budget_usd, wait_s
 
+
+def parse_request(payload: Any, *, thread_header: str | None = None, caller_header: str | None = None) -> GatewayRequest:
+    """Parse an Anthropic Messages request into a gateway call."""
+    if not isinstance(payload, dict):
+        raise _invalid("request body must be a JSON object")
+    model, agent_ref = _parse_model(payload.get("model"))
+    stream = payload.get("stream", False)
+    if not isinstance(stream, bool):
+        raise _invalid("stream must be a boolean")
+    goal = _parse_goal(flatten_messages(payload.get("messages")))
+    thread_id, caller, budget_usd, wait_s = _parse_meta(payload, thread_header, caller_header)
     return GatewayRequest(
         model=model,
         agent_ref=agent_ref,
@@ -232,6 +343,31 @@ def parse_request(payload: Any, *, thread_header: str | None = None, caller_head
         budget_usd=budget_usd,
         wait_s=wait_s,
         stream=stream,
+        api="anthropic",
+    )
+
+
+def parse_openai_request(payload: Any, *, thread_header: str | None = None, caller_header: str | None = None) -> GatewayRequest:
+    """Parse an OpenAI Chat Completions request into a gateway call."""
+    if not isinstance(payload, dict):
+        raise _invalid("request body must be a JSON object")
+    model, agent_ref = _parse_model(payload.get("model"))
+    stream = payload.get("stream", False)
+    if not isinstance(stream, bool):
+        raise _invalid("stream must be a boolean")
+    goal = _parse_goal(flatten_openai_messages(payload.get("messages")))
+    fallback_caller = payload.get("user") if isinstance(payload.get("user"), str) else None
+    thread_id, caller, budget_usd, wait_s = _parse_meta(payload, thread_header, caller_header, fallback_caller=fallback_caller)
+    return GatewayRequest(
+        model=model,
+        agent_ref=agent_ref,
+        goal=goal,
+        caller=caller,
+        thread_id=thread_id,
+        budget_usd=budget_usd,
+        wait_s=wait_s,
+        stream=stream,
+        api="openai",
     )
 
 
@@ -547,6 +683,12 @@ def sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _openai_sse(data: Any) -> str:
+    if data is None:
+        return "data: [DONE]\n\n"
+    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 def _completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
     msg = message_response(snap, req)
     text = msg["content"][0]["text"]
@@ -581,16 +723,65 @@ def _completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
     return events
 
 
+def _completion_id(snap: dict[str, Any]) -> str:
+    raw = str(snap.get("message_id") or make_id("msg"))
+    return "chatcmpl-" + raw.split("_", 1)[-1]
+
+
+def _openai_usage(snap: dict[str, Any]) -> dict[str, int]:
+    usage = snap.get("usage") or {}
+    prompt = int(usage.get("input_tokens", 0)) + int(usage.get("cache_read_input_tokens", 0))
+    completion = int(usage.get("output_tokens", 0))
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
+
+
+def openai_completion(snap: dict[str, Any], req: GatewayRequest) -> dict[str, Any]:
+    return {
+        "id": _completion_id(snap),
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": req.model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": snap.get("summary") or ""},
+                "finish_reason": "stop" if snap["status"] == "completed" else "length",
+            }
+        ],
+        "usage": _openai_usage(snap),
+    }
+
+
+def _openai_completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
+    base = {"id": _completion_id(snap), "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model}
+    text = snap.get("summary") or ""
+    events = [_openai_sse({**base, "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]})]
+    for i in range(0, len(text), 600):
+        events.append(_openai_sse({**base, "choices": [{"index": 0, "delta": {"content": text[i : i + 600]}, "finish_reason": None}]}))
+    finish = "stop" if snap["status"] == "completed" else "length"
+    events.append(_openai_sse({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}], "usage": _openai_usage(snap)}))
+    events.append(_openai_sse(None))
+    return events
+
+
 async def stream_events(state: AppState, out: dict[str, Any], req: GatewayRequest, wait_s: float):
-    """Anthropic SSE stream: pings while the run works, then message events or one error event."""
+    """Stream the run result: Anthropic SSE events by default, OpenAI chat chunks for api='openai'."""
     run_id = out["run_id"]
+    openai = req.api == "openai"
     deadline = time.monotonic() + max(0.0, wait_s)
     last_ping = time.monotonic()
     while True:
         snap = await asyncio.to_thread(snapshot, state, run_id)
         if snap["status"] in TERMINAL_STATUSES:
             err = terminal_error(snap)
-            if err is not None:
+            if openai:
+                if err is not None:
+                    yield _openai_sse({"error": OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra).payload()["error"]})
+                    yield _openai_sse(None)
+                else:
+                    for chunk in _openai_completed_events(snap, req):
+                        yield chunk
+            elif err is not None:
                 yield sse("error", err.payload())
             else:
                 for chunk in _completed_events(snap, req):
@@ -599,30 +790,45 @@ async def stream_events(state: AppState, out: dict[str, Any], req: GatewayReques
         now = time.monotonic()
         if now >= deadline:
             err = timeout_error(snap)
-            yield sse("error", err.payload())
+            if openai:
+                yield _openai_sse({"error": OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra).payload()["error"]})
+                yield _openai_sse(None)
+            else:
+                yield sse("error", err.payload())
             return
         if now - last_ping >= PING_INTERVAL_S:
             last_ping = now
-            yield sse("ping", {"type": "ping"})
+            if openai:
+                yield ": ping\n\n"
+            else:
+                yield sse("ping", {"type": "ping"})
         await asyncio.sleep(min(POLL_INTERVAL_S, max(0.01, deadline - now)))
 
 
+def _unix_created(ts: str) -> int:
+    try:
+        return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp())
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
 def models_payload(state: AppState) -> dict[str, Any]:
-    rows = state.db.fetchall(
-        """SELECT a.name, a.title, a.status, a.created_at
-           FROM agents a ORDER BY a.name"""
-    )
+    rows = state.db.fetchall("SELECT a.name, a.title, a.status, a.created_at FROM agents a ORDER BY a.name")
     data = [
         {
             "type": "model",
+            "object": "model",
             "id": f"agent:{row['name']}",
-            "display_name": f"{row['name']} — {row['title']}" if row["title"] else row["name"],
+            "created": _unix_created(row["created_at"]),
             "created_at": row["created_at"],
+            "owned_by": "guildhouse",
+            "display_name": f"{row['name']} — {row['title']}" if row["title"] else row["name"],
             "guildhouse": {"agent": row["name"], "title": row["title"], "status": row["status"]},
         }
         for row in rows
     ]
     return {
+        "object": "list",
         "data": data,
         "has_more": False,
         "first_id": data[0]["id"] if data else None,

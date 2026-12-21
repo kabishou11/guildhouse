@@ -16,7 +16,7 @@ from .automations import MAX_WEBHOOK_BODY, WebhookAuthError
 from .channels import MAX_CHANNEL_EVENT_BODY
 from .config import ConfigError, is_loopback_host
 from .events import format_event
-from .gateway import GatewayError
+from .gateway import GatewayError, OpenAIError
 from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .state import AppState
@@ -76,6 +76,10 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         headers = dict(exc.headers)
         return JSONResponse(exc.payload(), status_code=exc.status_code, headers=headers)
 
+    @app.exception_handler(OpenAIError)
+    async def openai_error_handler(_request: Request, exc: OpenAIError):
+        return JSONResponse(exc.payload(), status_code=exc.status_code, headers=dict(exc.headers))
+
     def require_auth(request: Request) -> None:
         client = request.client.host if request.client else "local"
         if limiter.blocked(client):
@@ -98,14 +102,15 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         key = request.headers.get("x-api-key")
         return key.strip() if key else None
 
-    def require_gateway_auth(request: Request) -> None:
-        """The Anthropic Messages ingress accepts the owner token as Bearer or x-api-key."""
+    def require_gateway_auth(request: Request, *, openai: bool = False) -> None:
+        """The model-shaped ingress accepts the owner token as Bearer or x-api-key."""
+        error_cls = OpenAIError if openai else GatewayError
         client = request.client.host if request.client else "local"
         if limiter.blocked(client):
-            raise GatewayError(429, "rate_limit_error", "too many failed authentication attempts; wait a minute")
+            raise error_cls(429, "rate_limit_error", "too many failed authentication attempts; wait a minute")
         if not token_matches(state.config.token, gateway_api_key(request)):
             limiter.fail(client)
-            raise GatewayError(
+            raise error_cls(
                 401,
                 "authentication_error",
                 "invalid or missing API key; use Authorization: Bearer <owner token> or x-api-key: <owner token>",
@@ -631,6 +636,46 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         if err is not None:
             raise GatewayError(err.status_code, err.error_type, err.message, extra=err.extra, headers={**base_headers, **err.headers})
         return JSONResponse(gateway_mod.message_response(snap, req), headers=base_headers)
+
+    @app.post("/v1/chat/completions")
+    async def gateway_chat_completions(request: Request):
+        """OpenAI Chat Completions-compatible ingress for the same persistent subagents."""
+        require_gateway_auth(request, openai=True)
+        raw = await request.body()
+        if len(raw) > gateway_mod.MAX_GATEWAY_BODY:
+            raise OpenAIError(413, "request_too_large", f"request body exceeds {gateway_mod.MAX_GATEWAY_BODY} bytes")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise OpenAIError(400, "invalid_request_error", "request body must be valid JSON") from exc
+        try:
+            req = gateway_mod.parse_openai_request(
+                payload,
+                thread_header=request.headers.get("x-guildhouse-thread"),
+                caller_header=request.headers.get("x-guildhouse-caller"),
+            )
+            out = gateway_mod.submit(state, req)
+        except GatewayError as exc:
+            raise OpenAIError(exc.status_code, exc.error_type, exc.message, extra=exc.extra, headers=exc.headers) from exc
+        wait_s = gateway_mod.wait_seconds(state, req)
+        base_headers = {
+            "X-Guildhouse-Run-Id": out["run_id"],
+            "X-Guildhouse-Session-Id": out["session_id"],
+            "X-Guildhouse-Agent": req.agent_ref,
+        }
+        if req.thread_id and req.thread_id.isascii():
+            base_headers["X-Guildhouse-Thread"] = req.thread_id
+        if req.stream:
+            stream = gateway_mod.stream_events(state, out, req, wait_s)
+            return StreamingResponse(
+                stream,
+                media_type="text/event-stream",
+                headers={**base_headers, "Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        snap, err = await gateway_mod.wait_for_run(state, out, wait_s)
+        if err is not None:
+            raise OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra, headers={**base_headers, **err.headers})
+        return JSONResponse(gateway_mod.openai_completion(snap, req), headers=base_headers)
 
     @app.get("/v1/gateway/runs/{run_id}")
     async def gateway_run(run_id: str, request: Request):

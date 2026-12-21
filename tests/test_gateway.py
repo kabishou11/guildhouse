@@ -370,3 +370,130 @@ async def test_gateway_thread_memory_roundtrip_and_isolation():
             check(len(turns) <= 6 and sum(len(t["text"]) for t in turns) <= 6000, (len(turns), sum(len(t["text"]) for t in turns)))
             check(json.loads(row["pending"]) == {} and row["turn_count"] == 3, dict(row))
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_openai_chat_completions_models_and_streaming():
+    def scout(messages, tools):
+        return final("OpenAI path answer.")
+
+    def reader(messages, tools):
+        if turns(messages) == 0:
+            return call("read_file", {"path": "secrets/prod.env"})
+        return final("Reader finished after approval.")
+
+    scripts = {"gw-openai": scout, "gw-reader": reader}
+    agents = [agent_spec("scout", "gw-openai"), agent_spec("reader", "gw-reader", tools=["read_file"])]
+    async with Env("gw6", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            hdr = {"x-api-key": env.cfg.token}
+
+            # auth errors use the OpenAI envelope
+            r = await client.post("/v1/chat/completions", json={"model": "agent:scout", "messages": [{"role": "user", "content": "hello world"}]})
+            check(r.status_code == 401, r.status_code)
+            err = r.json()["error"]
+            check(err["type"] == "authentication_error" and err["code"] == "authentication_error" and err["param"] is None and "api key" in err["message"].lower(), err)
+
+            # /v1/models carries both Anthropic and OpenAI shapes
+            r = await client.get("/v1/models", headers=hdr)
+            models = r.json()
+            check(models["object"] == "list" and models["has_more"] is False, models)
+            item = next(m for m in models["data"] if m["id"] == "agent:scout")
+            check(item["type"] == "model" and item["object"] == "model" and item["owned_by"] == "guildhouse", item)
+            check(isinstance(item["created"], int) and item["created"] > 0 and item["created_at"].endswith("Z"), item)
+
+            # non-stream call: OpenAI message shapes, ignored system, tool role, tool_calls, user->caller, thread memory
+            payload = {
+                "model": "agent:scout",
+                "user": "openai-cli",
+                "messages": [
+                    {"role": "system", "content": "CALLER_SYSTEM_IGNORED"},
+                    {"role": "user", "content": "Check the retry queue."},
+                    {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"src/a.py"}'}}]},
+                    {"role": "tool", "tool_call_id": "c1", "content": "ALPHA = 1"},
+                    {"role": "user", "content": [{"type": "text", "text": "Summarise for the release notes."}]},
+                ],
+                "metadata": {"guildhouse": {"thread_id": "oai-thread-1"}},
+                "temperature": 0.2,
+                "max_tokens": 64,
+                "tools": [{"type": "function", "function": {"name": "bash"}}],
+            }
+            r = await client.post("/v1/chat/completions", headers=hdr, json=payload)
+            check(r.status_code == 200, r.text)
+            out = r.json()
+            check(out["object"] == "chat.completion" and out["id"].startswith("chatcmpl-") and out["model"] == "agent:scout", out)
+            choice = out["choices"][0]
+            check(choice["index"] == 0 and choice["message"] == {"role": "assistant", "content": "OpenAI path answer."} and choice["finish_reason"] == "stop", choice)
+            usage = out["usage"]
+            check(usage["prompt_tokens"] > 0 and usage["completion_tokens"] > 0 and usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"], usage)
+            run_id = r.headers["x-guildhouse-run-id"]
+            check(r.headers.get("x-guildhouse-thread") == "oai-thread-1" and r.headers.get("x-guildhouse-agent") == "scout", dict(r.headers))
+            run = state.db.fetchone("SELECT * FROM runs WHERE id = ?", (run_id,))
+            goal = run["goal"]
+            check("CALLER_SYSTEM_IGNORED" not in goal and "bash" not in goal, goal)
+            check("user: Check the retry queue." in goal and 'assistant: [tool_use read_file] {"path":"src/a.py"}' in goal, goal)
+            check("user: [tool_result] ALPHA = 1" in goal and "user: Summarise for the release notes." in goal, goal)
+            msg = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (run_id,))
+            check(msg["origin"] == "gateway" and msg["origin_ref"] == "oai-thread-1" and msg["subject"] == "Gateway · openai-cli", dict(msg))
+            thread = state.db.fetchone("SELECT * FROM gateway_threads WHERE thread_key = 'oai-thread-1'")
+            check(thread is not None and thread["turn_count"] == 1, dict(thread) if thread else None)
+
+            # streaming: OpenAI chat.completion.chunk SSE ending with [DONE]
+            chunks: list[dict] = []
+            done = False
+            async with client.stream(
+                "POST",
+                "/v1/chat/completions",
+                headers=hdr,
+                json={"model": "agent:scout", "stream": True, "messages": [{"role": "user", "content": "Stream via OpenAI please."}]},
+            ) as stream:
+                check(stream.status_code == 200 and stream.headers["content-type"].startswith("text/event-stream"), stream.status_code)
+                async for line in stream.aiter_lines():
+                    if line.startswith("data: [DONE]"):
+                        done = True
+                    elif line.startswith("data: "):
+                        chunks.append(json.loads(line[6:]))
+            check(done and len(chunks) >= 3, f"done={done} chunks={len(chunks)}")
+            check(all(c["object"] == "chat.completion.chunk" and c["model"] == "agent:scout" for c in chunks), chunks[:2])
+            check(chunks[0]["choices"][0]["delta"].get("role") == "assistant", chunks[0])
+            text = "".join(c["choices"][0]["delta"].get("content", "") for c in chunks)
+            check(text == "OpenAI path answer.", text)
+            check(chunks[-1]["choices"][0]["finish_reason"] == "stop" and chunks[-1]["usage"]["total_tokens"] > 0, chunks[-1])
+
+            # structured errors use the OpenAI envelope
+            cases = [
+                ({"model": "gpt-4o", "messages": [{"role": "user", "content": "hello world"}]}, 400, "agent:<name>"),
+                ({"model": "agent:scout", "messages": []}, 400, "non-empty list"),
+                ({"model": "agent:scout", "messages": [{"role": "user", "content": "short"}]}, 400, "at least 8"),
+                ({"model": "agent:scout", "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]}, 400, "unsupported content part"),
+                ({"model": "agent:scout", "messages": [{"role": "wizard", "content": "hello world"}]}, 400, "role must be"),
+            ]
+            for body, status, fragment in cases:
+                r = await client.post("/v1/chat/completions", headers=hdr, json=body)
+                check(r.status_code == status and fragment.lower() in r.text.lower(), f"{fragment!r} → {r.status_code} {r.text[:200]}")
+                check(set(r.json()) == {"error"} and "message" in r.json()["error"] and "type" in r.json()["error"], r.text)
+            r = await client.post("/v1/chat/completions", headers=hdr, content=b"{oops")
+            check(r.status_code == 400 and r.json()["error"]["code"] == "invalid_request_error", r.text)
+
+            # approval-required and terminal errors are passed through as OpenAI errors with run_id
+            r = await client.post(
+                "/v1/chat/completions",
+                headers=hdr,
+                json={
+                    "model": "agent:reader",
+                    "messages": [{"role": "user", "content": "Inspect the sensitive env file for key names."}],
+                    "metadata": {"guildhouse": {"wait_seconds": 1.0}},
+                },
+            )
+            check(r.status_code == 409, f"waiting approval → {r.status_code} {r.text[:200]}")
+            error = r.json()["error"]
+            check(error["code"] == "guildhouse_waiting_approval" and error["run_id"] == r.headers["x-guildhouse-run-id"], error)
+            check(len(error["pending_approvals"]) == 1, error)
+            for approval in state.service.list_approvals(status="pending"):
+                state.service.decide_approval(approval["id"], "approve", reason="openai test", decided_by="owner")
+            state.runtime.wake()
+            detail = await wait_run(state, error["run_id"])
+            check(detail["run"]["status"] == "completed", detail["run"]["status"])
+            check(state.service.audit_verify()["ok"], "audit chain broken")

@@ -20,7 +20,7 @@ uv run pytest -q
 | Command | Purpose |
 |---|---|
 | `make lint` / `uv run ruff check src tests` | Style + import + bugbear checks |
-| `uv run pytest -q` | 80 tests: units, runtime extras, providers, review regressions, live server + SSE, CLI, MCP, automations, channels, teams & topics |
+| `uv run pytest -q` | 81 tests: units, runtime extras, providers, review regressions, live server + SSE, CLI, MCP, automations, channels, teams & topics |
 | `uv run guild prove [--json] [--only name]` | 18 deterministic end-to-end invariants |
 | `make build` | WebUI + `uv build` (wheel/sdist include the built UI) |
 | `make docker` | Multi-stage Docker image |
