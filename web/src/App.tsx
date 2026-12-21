@@ -5,6 +5,7 @@ import {
   BookOpen,
   GitBranch,
   Inbox,
+  KeyRound,
   LayoutDashboard,
   ListTodo,
   Lock,
@@ -31,6 +32,7 @@ import Topics from './pages/Topics'
 import TopicDetail from './pages/TopicDetail'
 import Automations from './pages/Automations'
 import Channels from './pages/Channels'
+import Gateway from './pages/Gateway'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -41,6 +43,7 @@ const NAV = [
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/automations', label: 'Automations', icon: Timer },
   { to: '/channels', label: 'Channels', icon: MessageSquare },
+  { to: '/gateway', label: 'Gateway', icon: KeyRound },
   { to: '/ledger', label: 'Ledger', icon: BookOpen },
   { to: '/search', label: 'Search', icon: SearchIcon },
 ]
@@ -164,6 +167,7 @@ export default function App() {
         <Route path="/approvals" element={<Approvals />} />
         <Route path="/automations" element={<Automations />} />
         <Route path="/channels" element={<Channels />} />
+        <Route path="/gateway" element={<Gateway />} />
         <Route path="/ledger" element={<Ledger />} />
         <Route path="/search" element={<Search />} />
         <Route path="*" element={<Navigate to="/" replace />} />
