@@ -73,6 +73,7 @@ class Config:
     allow_remote: bool = False
     max_concurrent_runs: int = 4
     drain_s: float = 0.0
+    outbox_retry_base_s: float = 5.0
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     pricing: dict[str, ModelPricing] = field(default_factory=dict)
     config_path: Path | None = None
@@ -234,6 +235,12 @@ def load_config(data_dir: Path | str, env: dict[str, str] | None = None) -> Conf
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_PORT must be an integer") from exc
     cfg.allow_remote = env.get("GUILDHOUSE_ALLOW_REMOTE") == "1"
+    retry_raw = env.get("GUILDHOUSE_OUTBOX_RETRY_S")
+    if retry_raw is not None:
+        try:
+            cfg.outbox_retry_base_s = max(0.0, float(retry_raw))
+        except ValueError as exc:
+            raise ConfigError("GUILDHOUSE_OUTBOX_RETRY_S must be a number") from exc
     drain_raw = env.get("GUILDHOUSE_DRAIN_SECONDS")
     if drain_raw is not None:
         try:

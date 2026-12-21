@@ -45,6 +45,7 @@ flowchart LR
 | `providers/` | Normalized messages, OpenAI-compatible and Anthropic adapters, deterministic mock scripts |
 | `org.py` / `topics.py` | Reporting lines, collaboration groups; versioned Topics with optimistic brief updates and agent-tool permissions |
 | `automations.py` | Cron math, idempotent occurrence messages, schedules & triggers CRUD, HMAC webhook verification, condition/template engine, GitHub payload filtering and poll bookkeeping |
+| `channels.py` | Channel connections, addresses, candidates, memberships; provider adapters (mock, signed webhook, Slack Events/chat.postMessage, Feishu events/IM); inbox ingest pipeline; outbox lease/retry worker; final-answer handoff |
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE, auth, Origin enforcement, headers, rate limiter |
@@ -75,6 +76,10 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `collaboration_groups`, `group_members` | Named cross-functional groups with per-member `responsibility` |
 | `topics` | Coordination records: title/purpose/completion boundary, responsible agent, status, versioned brief columns, `waiting_on`, `result_ready_version`, timestamps |
 | `topic_participants`, `topic_links`, `topic_activity` | Topic membership, evidence links, contiguous causal log (`UNIQUE(topic_id, seq)`) |
+| `channels` | External connections: `name`, `provider` (`mock`/`slack`/`feishu`/`webhook`), `config` (env-var names only), `status` |
+| `channel_addresses`, `channel_candidates` | Agent ↔ external identity mappings; conversations observed without membership (never authorise) |
+| `memberships` | Conversation × agent contract: purpose/role/guidance, trigger/reply/outbound policies, trust domain, paused/active, version; unique `(channel, conversation)` |
+| `inbox_messages`, `outbox_messages` | Deduped inbound events and leased outbound deliveries (`queued`/`sending`/`sent`/`failed`, attempts, next_attempt_at, external ids) |
 | `schedules` | Cron schedules: `cron`, `timezone`, `prompt`, optional `budget_usd`, `enabled`, `next_run_at`, `last_run_at`, `last_message_id` |
 | `triggers` | Webhook / GitHub triggers: `kind`, `config`, `secret`, `prompt_template`, `enabled`, `one_shot`, `state` (seen map, poll bookkeeping), `fire_count`, `last_fired_at` |
 | `search_fts` | FTS5 virtual table (`trigram`): `kind` (`message`/`report`/`artifact`/`topic`), `ref_id`, `agent_id`, `session_id`, `title`, `body` |
@@ -223,6 +228,17 @@ trigger `state`/`fire_count`). The dispatcher turns it into a root run like any 
 `fire_due_schedules()` each tick; GitHub triggers are polled by a separate background poller task that performs HTTP
 outside any transaction and applies results (baseline on first poll, fire on new/changed items) in one short write
 transaction. Details: [automations.md](automations.md).
+
+## Channels
+
+Inbound provider events are verified by the provider adapter before touching state (Slack v0 signature + timestamp,
+Feishu verification token, generic HMAC-SHA256). Verified events are deduped in `inbox_messages`, matched to an active
+membership and trigger policy, and turned into a `system`-origin message whose body holds the membership context plus
+the external text inside an untrusted envelope. When the root run finalises, `ChannelService.on_root_finalized` (called
+inside the finalise transaction) queues a final-answer-only reply in `outbox_messages` when `reply_policy=final_only`
+and `outbound_policy != none`. A background outbox loop claims due rows with a 60 s lease, calls the adapter outside
+any transaction, fences completion on the lease owner, and retries with exponential backoff up to three attempts.
+Details: [channels.md](channels.md).
 
 ## Search
 

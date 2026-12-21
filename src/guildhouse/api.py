@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 
 from . import __version__
 from .automations import MAX_WEBHOOK_BODY, WebhookAuthError
+from .channels import MAX_CHANNEL_EVENT_BODY
 from .config import ConfigError, is_loopback_host
 from .events import format_event
 from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
@@ -104,6 +105,18 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         if out.get("fired"):
             state.runtime.wake()
         return JSONResponse(out, status_code=202)
+
+
+    @app.post("/api/v1/channels/{channel_id}/events")
+    async def channel_events(channel_id: str, request: Request):
+        """Provider ingress (Slack/Feishu/webhook channel). Authenticated by the provider adapter, not the owner token."""
+        raw = await request.body()
+        if len(raw) > MAX_CHANNEL_EVENT_BODY:
+            return JSONResponse({"error": {"code": "payload_too_large", "message": f"channel event exceeds {MAX_CHANNEL_EVENT_BODY} bytes"}}, status_code=413)
+        status_code, body = await state.channels.handle_provider_event(channel_id, request.headers, raw)
+        if body.get("status") == "queued":
+            state.runtime.wake()
+        return JSONResponse(body, status_code=status_code)
 
     @app.get("/api/v1/me", dependencies=[auth])
     async def me():
@@ -312,6 +325,90 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.get("/api/v1/org", dependencies=[auth])
     async def org():
         return state.service.org_graph()
+
+    # -------------------------------------------------------------- channels
+    @app.get("/api/v1/channels", dependencies=[auth])
+    async def list_channels():
+        return {"channels": state.channels.list_channels()}
+
+    @app.post("/api/v1/channels", dependencies=[auth], status_code=201)
+    async def create_channel(payload: dict[str, Any] = Body(...)):
+        return state.channels.create_channel(payload)
+
+    @app.get("/api/v1/channels/{channel_id}", dependencies=[auth])
+    async def get_channel(channel_id: str):
+        return state.channels.get_channel(channel_id)
+
+    @app.patch("/api/v1/channels/{channel_id}", dependencies=[auth])
+    async def update_channel(channel_id: str, payload: dict[str, Any] = Body(...)):
+        return state.channels.update_channel(channel_id, payload)
+
+    @app.delete("/api/v1/channels/{channel_id}", dependencies=[auth])
+    async def delete_channel(channel_id: str):
+        return state.channels.delete_channel(channel_id)
+
+    @app.get("/api/v1/channels/{channel_id}/addresses", dependencies=[auth])
+    async def list_channel_addresses(channel_id: str):
+        return {"addresses": state.channels.list_addresses(channel_id)}
+
+    @app.post("/api/v1/channels/{channel_id}/addresses", dependencies=[auth], status_code=201)
+    async def add_channel_address(channel_id: str, payload: dict[str, Any] = Body(...)):
+        return state.channels.add_address(channel_id, payload.get("agent", ""), payload.get("external_id", ""), payload.get("display_name", ""))
+
+    @app.delete("/api/v1/channels/{channel_id}/addresses/{agent_ref}", dependencies=[auth])
+    async def remove_channel_address(channel_id: str, agent_ref: str):
+        return state.channels.remove_address(channel_id, agent_ref)
+
+    @app.get("/api/v1/channels/{channel_id}/candidates", dependencies=[auth])
+    async def list_channel_candidates(channel_id: str):
+        return {"candidates": state.channels.list_candidates(channel_id)}
+
+    @app.post("/api/v1/channels/{channel_id}/simulate-inbound", dependencies=[auth])
+    async def simulate_inbound(channel_id: str, payload: dict[str, Any] = Body(...)):
+        out = state.channels.simulate_inbound(channel_id, payload)
+        if out.get("status") == "queued":
+            state.runtime.wake()
+        return out
+
+    @app.get("/api/v1/channels/{channel_id}/inbox", dependencies=[auth])
+    async def channel_inbox(channel_id: str, limit: int = Query(50, ge=1, le=200)):
+        return {"inbox": state.channels.list_inbox(channel_id, limit)}
+
+    @app.get("/api/v1/channels/{channel_id}/outbox", dependencies=[auth])
+    async def channel_outbox(channel_id: str, limit: int = Query(50, ge=1, le=200)):
+        return {"outbox": state.channels.list_outbox(channel_id, limit)}
+
+    @app.post("/api/v1/outbox/{outbox_id}/retry", dependencies=[auth])
+    async def retry_outbox(outbox_id: str):
+        out = state.channels.retry_outbox(outbox_id)
+        state.runtime.wake()
+        return out
+
+    @app.get("/api/v1/memberships", dependencies=[auth])
+    async def list_memberships(channel_id: str | None = None):
+        return {"memberships": state.channels.list_memberships(channel_id)}
+
+    @app.post("/api/v1/memberships", dependencies=[auth], status_code=201)
+    async def create_membership(payload: dict[str, Any] = Body(...)):
+        return state.channels.create_membership(payload)
+
+    @app.get("/api/v1/memberships/{membership_id}", dependencies=[auth])
+    async def get_membership(membership_id: str):
+        return state.channels.get_membership(membership_id)
+
+    @app.patch("/api/v1/memberships/{membership_id}", dependencies=[auth])
+    async def update_membership(membership_id: str, payload: dict[str, Any] = Body(...)):
+        return state.channels.update_membership(membership_id, payload)
+
+    @app.delete("/api/v1/memberships/{membership_id}", dependencies=[auth])
+    async def delete_membership(membership_id: str):
+        return state.channels.delete_membership(membership_id)
+
+    @app.post("/api/v1/memberships/{membership_id}/send", dependencies=[auth], status_code=201)
+    async def proactive_membership_send(membership_id: str, payload: dict[str, Any] = Body(...)):
+        out = state.channels.proactive_send(membership_id, payload.get("text", ""))
+        state.runtime.wake()
+        return out
 
     # ----------------------------------------------------------- automations
     @app.get("/api/v1/schedules", dependencies=[auth])

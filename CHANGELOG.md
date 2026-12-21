@@ -4,6 +4,14 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Added — governed channels (schema v5)
+
+- Connections (`mock`, `slack`, `feishu`, signed `webhook` bridge) with env-var-only secret configuration; agent addresses; conversation candidates never authorise anything; memberships start paused with purpose/role/guidance, trigger/reply/outbound policies, trust domain and versioning.
+- Inbound pipeline: provider verification (Slack v0 signature + timestamp, Feishu verification token, generic HMAC) → deduped inbox → active membership & trigger policy → context-injected, untrusted-wrapped durable message → normal root run.
+- Outbound pipeline: final-answer-only replies queued to outbox when policy allows; leased worker (60 s lease, owner fencing), 3 attempts with exponential backoff, manual retry, proactive sends only with `outbound_policy=proactive`.
+- Provider adapters with MockTransport-tested HTTP: Slack Events API + `chat.postMessage`, Feishu event subscription + tenant token + message reply, generic signed webhook bridge, offline mock simulator.
+- REST API, **Channels** WebUI page (new-channel form, memberships + candidate prefill, address book, simulator, live inbox/outbox with retry), schema v5 migration, docs/channels.md, 5 new tests (75 total).
+
 ### Added — schedules & triggers (schema v4)
 
 - Schedules: cron + IANA timezone, optional per-occurrence budget cap, pause/resume/delete, manual run-now; idempotent `occurrence_key = schedule:<id>:<scheduled_at>` messages, missed runs coalesced, crash-safe advance.
