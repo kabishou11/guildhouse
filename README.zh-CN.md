@@ -23,7 +23,7 @@ Guildhouse 是一个公开的、自托管的 **长期 AI Agent 团队运行时**
 
 **CodexLoom 把一条条 Thread 织成了组织；Guildhouse 给这个组织装上了受治理的运行时。**
 
-[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：12 条不变量](#guild-prove12-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：12 条不变量](#guild-prove12-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse 总览：委派图、实时运行列表与一条等待盖章的敏感文件审批" width="100%">
@@ -129,7 +129,7 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 61 个 pytest 用例覆盖单元逻辑、
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 70 个 pytest 用例覆盖单元逻辑、
 模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。两轮对抗式代码审查共发现 25 项问题，其中 24 项已修复并有回归测试，1 项为已文档化的平台限制（仅 POSIX），见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
@@ -148,6 +148,7 @@ $ uv run guild prove
 | **产物（Artifacts）** | Agent 用 `write_artifact` 把交付物写进受管存储（SHA-256，按 id 下载），永远不改仓库。 |
 | **回执（Receipts）** | 只追加的哈希链 `audit_log`（SQLite 触发器拒绝 UPDATE/DELETE）；每会话无缺口事件流；按模型调用记账的 usage ledger；`guild audit verify` 从创世条目重算整条链。 |
 | **团队与 Topic** | 汇报线（每人最多一个上级、禁环）与协作组是显式的治理记录。**Topic** 是有完成边界的持久协调记录：唯一负责 Agent、参与者、带版本的 brief（summary / facts / next / limitations）、`waiting_on`、`result_ready`、证据链接与连续的因果活动日志。Agent 通过 `topic_update` 更新（负责 Agent 可改 brief/waiting/result；参与者只能加 note）。详见 [docs/team-and-topics.md](docs/team-and-topics.md)。 |
+| **自动化（Automations）** | **Schedule**（cron + 时区）每个时段只产生一条幂等 occurrence 消息（`schedule:<id>:<scheduled_at>`），错过只合并补一次、崩溃不重复；**Trigger** 支持 HMAC-SHA256 签名 Webhook（条件匹配、delivery id 去重、one-shot）与轮询 GitHub PR / Workflow Run，首次轮询只记基线、不为存量事件开跑。详见 [docs/automations.md](docs/automations.md)。 |
 
 ### 执行与崩溃语义
 
@@ -278,20 +279,19 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 
 **v0.1 刻意不做**（先把内核做得无聊地可靠）：外部渠道（飞书 / Slack / Telegram）、工作区写工具或沙箱执行、
 网络外发工具、多租户鉴权或多节点 worker、向量/语义记忆、Provider 流式输出、供 Claude Code 直连的
-Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。（Topic、汇报线与协作组已在 v0.2 落地；Schedule 与 Trigger 正在实现。）
+Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。（Topic、汇报线、协作组、Schedule 与 Webhook/GitHub Trigger 已落地 `main`；渠道网关正在实现。）
 
 **接下来大致按此顺序：**
-1. Provider 流式输出与 token 级时间线；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
-2. Schedule 与持久 Trigger（幂等 occurrence，就像现在的消息账本一样）。
-3. 渠道网关（飞书 / Slack），显式 Membership + 策略，复用同一套审批门。
-4. 可选开启的沙箱写工具（`worktree` 隔离、命令白名单）与带 SSRF 防护的外发白名单。
-5. 运维打磨：事件保留/压缩、备份恢复演练、OTel GenAI span、Helm chart。
+1. 渠道网关（飞书 / Lark、Slack、通用 Webhook），显式 Conversation Membership + 策略，复用同一套审批门。
+2. Provider 流式输出与 token 级时间线；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
+3. 可选开启的沙箱写工具（`worktree` 隔离、命令白名单）与带 SSRF 防护的外发白名单。
+4. 运维打磨：备份恢复演练、事件保留/压缩、OTel GenAI span、Helm chart。
 
 ## 贡献、安全与许可
 
 - **贡献：** 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`make install && make web` 后跑 `make test`、`make lint`、`uv run guild prove`。
 - **安全：** 漏洞请通过 GitHub Security Advisories 私下报告，见 [SECURITY.md](SECURITY.md)；威胁模型见 [docs/security.md](docs/security.md)。
 - **许可：** [MITNC-1.0](LICENSE)（MIT + NO CLAUDE，SPDX `LicenseRef-MITNC-1.0`）。对除 Anthropic, PBC 及其关联方之外的所有人授予 MIT 式权利；独立开发者与公司可自托管、内嵌、修改，也可作为托管服务提供。具体排除与传导条款以 `LICENSE` 原文为准。2026-12-21 之前发布的 v0.1.0 产物仍为 Apache-2.0；`main` 及后续版本为 MITNC-1.0。
-- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
+- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>

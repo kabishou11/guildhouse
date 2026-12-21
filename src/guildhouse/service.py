@@ -389,6 +389,13 @@ class Service:
         keys = msg.keys()
         hop = int(msg["chain_hop"] or 0) if "chain_hop" in keys else 0
         incoming_chain = msg["chain_id"] if "chain_id" in keys else None
+        if "budget_cap_usd" in keys and msg["budget_cap_usd"] is not None:
+            try:
+                msg_cap = float(msg["budget_cap_usd"])
+            except (TypeError, ValueError):
+                msg_cap = None
+            if msg_cap is not None and math.isfinite(msg_cap) and msg_cap > 0:
+                cap = min(cap, msg_cap)
         if msg["sender_kind"] == "agent" and hop > 0:
             # Message-triggered sessions never get the full charter cap; the recipient's
             # messaging policy bounds inbound spend and chain limits bound the chain length.

@@ -24,6 +24,8 @@ app = typer.Typer(add_completion=False, no_args_is_help=True, help="Guildhouse �
 agent_app = typer.Typer(no_args_is_help=True, help="Manage long-lived agents and their charters.")
 team_app = typer.Typer(no_args_is_help=True, help="Reporting lines and collaboration groups.")
 topic_app = typer.Typer(no_args_is_help=True, help="Topics: durable cross-agent coordination records.")
+schedule_app = typer.Typer(no_args_is_help=True, help="Cron schedules that wake agents with durable messages.")
+trigger_app = typer.Typer(no_args_is_help=True, help="Webhook and GitHub triggers that wake agents.")
 run_app = typer.Typer(no_args_is_help=True, help="Inspect and cancel runs.")
 approvals_app = typer.Typer(no_args_is_help=True, help="Human approval inbox.")
 msg_app = typer.Typer(no_args_is_help=True, help="Durable messages to agents.")
@@ -31,6 +33,8 @@ audit_app = typer.Typer(no_args_is_help=True, help="Hash-chained audit log.")
 app.add_typer(agent_app, name="agent")
 app.add_typer(team_app, name="team")
 app.add_typer(topic_app, name="topic")
+app.add_typer(schedule_app, name="schedule")
+app.add_typer(trigger_app, name="trigger")
 app.add_typer(run_app, name="run")
 app.add_typer(approvals_app, name="approvals")
 app.add_typer(msg_app, name="msg")
@@ -1031,6 +1035,164 @@ def topic_link(ctx: typer.Context, topic_id: str = typer.Argument(...), kind: st
     """Attach a link (artifact | run | url | pr | doc | message | other) to a topic."""
     t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/links", json={"kind": kind, "ref": ref, "label": label})
     _emit_json(t) if ctx.obj.json_out else console.print(f"Linked {kind} {ref} to {t['id']}.")
+
+
+
+# ----------------------------------------------------------- automations CLI
+@schedule_app.command("ls")
+def schedule_ls(ctx: typer.Context) -> None:
+    """List schedules."""
+    data = _call(ctx, "GET", "/api/v1/schedules")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Schedules")
+    table.add_column("id", style="dim")
+    table.add_column("name", style="bold")
+    table.add_column("agent")
+    table.add_column("cron")
+    table.add_column("timezone")
+    table.add_column("enabled")
+    table.add_column("next run (UTC)", style="dim")
+    for sc in data["schedules"]:
+        table.add_row(sc["id"], sc["name"], sc["agent_name"], sc["cron"], sc["timezone"], "yes" if sc["enabled"] else "no", sc["next_run_at"])
+    console.print(table)
+
+
+@schedule_app.command("new")
+def schedule_new(
+    ctx: typer.Context,
+    name: str = typer.Argument(...),
+    agent: str = typer.Option(..., "--agent"),
+    cron: str = typer.Option(..., "--cron", help="5-field cron, e.g. '0 9 * * 1-5'"),
+    prompt: str = typer.Option(..., "--prompt"),
+    timezone: str = typer.Option("UTC", "--timezone"),
+    budget: float = typer.Option(None, "--budget", help="Optional tree cap for runs created by this schedule."),
+) -> None:
+    """Create a cron schedule."""
+    payload = {"name": name, "agent": agent, "cron": cron, "timezone": timezone, "prompt": prompt, "budget_usd": budget}
+    data = _call(ctx, "POST", "/api/v1/schedules", json=payload)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(f"[green]Scheduled[/green] [bold]{data['name']}[/bold] ({data['id']}) → next run {data['next_run_at']} ({data['timezone']}).")
+
+
+@schedule_app.command("pause")
+def schedule_pause(ctx: typer.Context, schedule_id: str = typer.Argument(...)) -> None:
+    """Pause a schedule."""
+    data = _call(ctx, "PATCH", f"/api/v1/schedules/{schedule_id}", json={"enabled": False})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Paused schedule {data['id']}.")
+
+
+@schedule_app.command("resume")
+def schedule_resume(ctx: typer.Context, schedule_id: str = typer.Argument(...)) -> None:
+    """Resume a paused schedule (next run is recomputed from now)."""
+    data = _call(ctx, "PATCH", f"/api/v1/schedules/{schedule_id}", json={"enabled": True})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Resumed schedule {data['id']} → next run {data['next_run_at']}.")
+
+
+@schedule_app.command("run")
+def schedule_run(ctx: typer.Context, schedule_id: str = typer.Argument(...)) -> None:
+    """Fire a schedule now (manual occurrence; does not move next_run_at)."""
+    data = _call(ctx, "POST", f"/api/v1/schedules/{schedule_id}/run")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Queued message {data['message_id']} for schedule {schedule_id}.")
+
+
+@schedule_app.command("rm")
+def schedule_rm(ctx: typer.Context, schedule_id: str = typer.Argument(...)) -> None:
+    """Delete a schedule."""
+    data = _call(ctx, "DELETE", f"/api/v1/schedules/{schedule_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Deleted schedule {data['removed']}.")
+
+
+@trigger_app.command("ls")
+def trigger_ls(ctx: typer.Context) -> None:
+    """List triggers."""
+    data = _call(ctx, "GET", "/api/v1/triggers")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Triggers")
+    table.add_column("id", style="dim")
+    table.add_column("name", style="bold")
+    table.add_column("kind")
+    table.add_column("agent")
+    table.add_column("enabled")
+    table.add_column("fires", justify="right")
+    table.add_column("last fired", style="dim")
+    for t in data["triggers"]:
+        table.add_row(t["id"], t["name"], t["kind"], t["agent_name"], "yes" if t["enabled"] else "no", str(t["fire_count"]), t["last_fired_at"] or "—")
+    console.print(table)
+
+
+@trigger_app.command("new")
+def trigger_new(
+    ctx: typer.Context,
+    name: str = typer.Argument(...),
+    agent: str = typer.Option(..., "--agent"),
+    kind: str = typer.Option("webhook", "--kind", help="webhook | github_pull_request | github_workflow_run"),
+    prompt_template: str = typer.Option(..., "--prompt-template", help="Placeholders like {number}, {title}, {repo}, {payload}"),
+    config: str = typer.Option("{}", "--config", help="JSON config object (repo, conditions, interval_s, base_branch, label, workflow, conclusions, ...)"),
+    one_shot: bool = typer.Option(False, "--one-shot"),
+) -> None:
+    """Create a trigger. Webhook triggers return a signing secret and hook path."""
+    try:
+        cfg = json.loads(config)
+    except ValueError as exc:
+        console.print(f"[red]--config must be valid JSON:[/red] {exc}")
+        raise typer.Exit(1) from None
+    data = _call(ctx, "POST", "/api/v1/triggers", json={"name": name, "agent": agent, "kind": kind, "config": cfg, "prompt_template": prompt_template, "one_shot": one_shot})
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(f"[green]Created trigger[/green] [bold]{data['name']}[/bold] ({data['id']}, {data['kind']}).")
+    if data["kind"] == "webhook":
+        console.print(f"Hook path: {data['webhook_path']}")
+        console.print(f"Signing secret: [yellow]{data['secret']}[/yellow]")
+        console.print("Signature header: X-Guildhouse-Signature: sha256=<hex hmac_sha256(secret, raw_body)>")
+
+
+@trigger_app.command("show")
+def trigger_show(ctx: typer.Context, trigger_id: str = typer.Argument(...)) -> None:
+    """Show a trigger, including its signing secret and poll state."""
+    data = _call(ctx, "GET", f"/api/v1/triggers/{trigger_id}")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(Panel(
+        "\n".join([
+            f"[bold]{data['name']}[/bold] ({data['id']}) · {data['kind']} · agent [bold]{data['agent_name']}[/bold]",
+            f"enabled: {data['enabled']} · one_shot: {data['one_shot']} · fires: {data['fire_count']} · last fired: {data['last_fired_at'] or '—'}",
+            f"config: {json.dumps(data['config'], ensure_ascii=False)}",
+            f"prompt template: {data['prompt_template']}",
+            (f"hook path: {data['webhook_path']}\nsigning secret: {data['secret']}" if data["kind"] == "webhook" else ""),
+            (f"state: {json.dumps(data['state'], ensure_ascii=False)[:500]}" if data.get("state") else ""),
+        ]).strip(),
+        title="trigger",
+        border_style="cyan",
+    ))
+
+
+@trigger_app.command("enable")
+def trigger_enable(ctx: typer.Context, trigger_id: str = typer.Argument(...)) -> None:
+    """Enable a trigger."""
+    data = _call(ctx, "PATCH", f"/api/v1/triggers/{trigger_id}", json={"enabled": True})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Enabled trigger {data['id']}.")
+
+
+@trigger_app.command("disable")
+def trigger_disable(ctx: typer.Context, trigger_id: str = typer.Argument(...)) -> None:
+    """Disable a trigger."""
+    data = _call(ctx, "PATCH", f"/api/v1/triggers/{trigger_id}", json={"enabled": False})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Disabled trigger {data['id']}.")
+
+
+@trigger_app.command("rm")
+def trigger_rm(ctx: typer.Context, trigger_id: str = typer.Argument(...)) -> None:
+    """Delete a trigger."""
+    data = _call(ctx, "DELETE", f"/api/v1/triggers/{trigger_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Deleted trigger {data['removed']}.")
 
 
 def main() -> None:

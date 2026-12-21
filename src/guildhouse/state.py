@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .automations import AutomationService
 from .config import Config
 from .db import Database
 from .org import OrgService
@@ -28,7 +29,8 @@ class AppState:
         self.service = Service(self.db, config, self.router)
         self.org = OrgService(self.db)
         self.topics = TopicService(self.db)
-        self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics)
+        self.automations = AutomationService(self.db)
+        self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics, automations=self.automations)
         self._closed = False
 
     async def start(self) -> None:

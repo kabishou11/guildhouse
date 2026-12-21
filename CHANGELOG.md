@@ -4,6 +4,13 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Added — schedules & triggers (schema v4)
+
+- Schedules: cron + IANA timezone, optional per-occurrence budget cap, pause/resume/delete, manual run-now; idempotent `occurrence_key = schedule:<id>:<scheduled_at>` messages, missed runs coalesced, crash-safe advance.
+- Triggers: HMAC-SHA256 webhook ingress (`POST /api/v1/hooks/{id}`, conditions, delivery-id dedupe, one-shot, 64 KB cap) and polled GitHub PR / workflow-run triggers with first-poll baseline, filters, bounded seen state, error backoff and `GITHUB_TOKEN` env support.
+- REST API for schedules/triggers, `guild schedule …` / `guild trigger …` CLI, and the **Automations** WebUI page.
+- Schema v4 migration (message origin/occurrence/budget_cap columns, schedules, triggers); 9 new tests (70 total).
+
 ### Fixed — second code-review pass (security & concurrency, R-21..R-25)
 
 - Agent message chains are bounded: self-messaging rejected; `source_run_id/chain_id/chain_hop` tracked; `messaging.max_hops` (2), `max_chain_messages` (4) and `inbound_budget_usd` ($0.25) enforced; schema v3 migration.

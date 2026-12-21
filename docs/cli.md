@@ -115,6 +115,28 @@ guild --data ~/.guildhouse topic archive tpc_… | topic reopen tpc_…
 Participant removal, link removal and topic metadata edits use the REST API / UI (documented in
 [team-and-topics.md](team-and-topics.md)).
 
+### Schedules and triggers
+
+```sh
+guild --data ~/.guildhouse schedule ls
+guild --data ~/.guildhouse schedule new "Morning triage" --agent scout \
+  --cron "0 9 * * 1-5" --timezone Asia/Shanghai \
+  --prompt "Triage the open queue and summarize the top three risks with evidence." --budget 0.2
+guild --data ~/.guildhouse schedule run sch_…        # fire a manual occurrence now
+guild --data ~/.guildhouse schedule pause sch_… | schedule resume sch_… | schedule rm sch_…
+
+guild --data ~/.guildhouse trigger ls
+guild --data ~/.guildhouse trigger new "Deploy failure page" --agent scout --kind webhook \
+  --config '[{"path":"action","equals":"deploy_failed"}]' \
+  --prompt-template "Deployment failed in {env} for {service}. Investigate and summarize."
+guild --data ~/.guildhouse trigger show trg_…        # hook path, signing secret, poll state
+guild --data ~/.guildhouse trigger enable trg_… | trigger disable trg_… | trigger rm trg_…
+```
+
+GitHub triggers use `--kind github_pull_request` or `github_workflow_run` with a `--config` JSON containing `repo` plus
+filters (`base_branch`, `label`, `workflow`, `branch`, `conclusions`, `interval_s`, `token_env`, `fire_on_first_poll`).
+Full semantics (HMAC verification, conditions, dedupe, baseline) are in [automations.md](automations.md).
+
 ## Demo data directory
 
 `guild demo --data ~/.guildhouse` stores its state under `~/.guildhouse/demo`. Use that path for control commands,

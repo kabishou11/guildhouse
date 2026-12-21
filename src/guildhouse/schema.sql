@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS messages (
   source_run_id TEXT,
   chain_id TEXT,
   chain_hop INTEGER NOT NULL DEFAULT 0,
+  origin TEXT NOT NULL DEFAULT 'owner',
+  origin_ref TEXT,
+  occurrence_key TEXT,
+  budget_cap_usd REAL,
   created_at TEXT NOT NULL,
   delivered_at TEXT,
   answered_at TEXT
@@ -54,6 +58,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_queued ON messages(status, run_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chain ON messages(chain_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_occurrence ON messages(occurrence_key) WHERE occurrence_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -322,6 +327,41 @@ CREATE TABLE IF NOT EXISTS topic_activity (
   ts TEXT NOT NULL,
   UNIQUE (topic_id, seq)
 );
+
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  cron TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  prompt TEXT NOT NULL,
+  budget_usd REAL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at TEXT NOT NULL,
+  last_run_at TEXT,
+  last_message_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
+
+CREATE TABLE IF NOT EXISTS triggers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  kind TEXT NOT NULL CHECK (kind IN ('webhook', 'github_pull_request', 'github_workflow_run')),
+  config TEXT NOT NULL DEFAULT '{}',
+  secret TEXT NOT NULL,
+  prompt_template TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  one_shot INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT '{}',
+  last_fired_at TEXT,
+  fire_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_triggers_kind ON triggers(kind, enabled);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   kind UNINDEXED,
