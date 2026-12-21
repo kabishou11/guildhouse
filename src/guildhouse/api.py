@@ -640,6 +640,10 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     async def delete_gateway_key(key_id: str):
         return state.gateway_keys.delete_key(key_id)
 
+    @app.get("/api/v1/gateway/calls", dependencies=[auth])
+    async def list_gateway_calls(key: str | None = None, limit: int = Query(50, ge=1, le=200)):
+        return {"calls": state.gateway_keys.list_calls(key=key, limit=limit)}
+
     @app.get("/v1/models")
     async def gateway_models(request: Request):
         principal = require_gateway_auth(request)

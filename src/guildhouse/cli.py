@@ -1214,11 +1214,12 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
     table.add_column("max wait", justify="right")
     table.add_column("rate/min", justify="right")
     table.add_column("calls", justify="right")
+    table.add_column("spend", justify="right")
     table.add_column("status")
     table.add_column("last used", style="dim")
     keys = data["keys"]
     if not keys:
-        table.add_row("—", "(none)", "—", "—", "—", "—", "—", "—", "—", "—")
+        table.add_row("—", "(none)", "—", "—", "—", "—", "—", "—", "—", "—", "—")
     for k in keys:
         table.add_row(
             k["id"],
@@ -1229,8 +1230,47 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
             f"{k['max_wait_s']:.0f}s" if k["max_wait_s"] is not None else "—",
             str(k["rate_limit_rpm"]) if k.get("rate_limit_rpm") is not None else "—",
             str(k.get("calls_total", 0)),
+            f"${k.get('spend_usd', 0.0):.4f}" if k.get("spend_usd") else "—",
             "enabled" if k["enabled"] else "paused",
             k["last_used_at"] or "never",
+        )
+    console.print(table)
+
+
+@gateway_app.command("calls")
+def gateway_calls_ls(
+    ctx: typer.Context,
+    key: str = typer.Option(None, "--key", help="Filter by key name or id."),
+    limit: int = typer.Option(30, "--limit", min=1, max=200),
+) -> None:
+    """List recent gateway model calls (key, caller, agent, run status, tree cost)."""
+    params: dict[str, Any] = {"limit": limit}
+    if key:
+        params["key"] = key
+    data = _call(ctx, "GET", "/api/v1/gateway/calls", params=params)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Gateway calls")
+    table.add_column("time", style="dim")
+    table.add_column("key")
+    table.add_column("caller")
+    table.add_column("agent", style="bold")
+    table.add_column("status")
+    table.add_column("cost", justify="right")
+    table.add_column("run", style="dim")
+    calls = data["calls"]
+    if not calls:
+        table.add_row("—", "—", "—", "—", "—", "—", "—")
+    for c in calls:
+        table.add_row(
+            c["created_at"][:19].replace("T", " "),
+            c["key_name"] or "owner",
+            c["caller"],
+            c["agent"],
+            c["run_status"] or "—",
+            f"${c['cost_usd']:.4f}",
+            c["run_id"],
         )
     console.print(table)
 

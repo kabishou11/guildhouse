@@ -98,12 +98,38 @@ class KeyRateLimiter:
         return True
 
 
+def record_gateway_call(
+    conn: sqlite3.Connection,
+    *,
+    key_id: str | None,
+    key_name: str,
+    caller: str,
+    agent_id: str,
+    run_id: str,
+    session_id: str,
+    thread_key: str | None,
+) -> str:
+    """Insert one gateway call row inside the assignment write transaction."""
+    call_id = make_id("gwc")
+    conn.execute(
+        """INSERT INTO gateway_calls (id, key_id, key_name, caller, agent_id, run_id, session_id, thread_key, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (call_id, key_id, key_name, caller, agent_id, run_id, session_id, thread_key, now_iso()),
+    )
+    return call_id
+
+
+_SPEND_SQL = """SELECT gc.key_id AS key_id, COALESCE(SUM(r.cost_usd), 0) AS spend
+                FROM gateway_calls gc JOIN runs r ON r.session_id = gc.session_id
+                {where} GROUP BY gc.key_id"""
+
+
 class GatewayKeyService:
     def __init__(self, db: Database):
         self.db = db
 
     @staticmethod
-    def _payload(row: sqlite3.Row) -> dict[str, Any]:
+    def _payload(row: sqlite3.Row, spend_usd: float = 0.0) -> dict[str, Any]:
         return {
             "id": row["id"],
             "name": row["name"],
@@ -113,21 +139,73 @@ class GatewayKeyService:
             "max_wait_s": row["max_wait_s"],
             "rate_limit_rpm": row["rate_limit_rpm"],
             "calls_total": int(row["calls_total"] or 0),
+            "spend_usd": round(float(spend_usd or 0.0), 6),
             "enabled": bool(row["enabled"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "last_used_at": row["last_used_at"],
         }
 
+    @staticmethod
+    def _spend_for_key(conn: sqlite3.Connection, key_id: str) -> float:
+        row = conn.execute(
+            """SELECT COALESCE(SUM(r.cost_usd), 0) AS spend FROM gateway_calls gc
+               JOIN runs r ON r.session_id = gc.session_id WHERE gc.key_id = ?""",
+            (key_id,),
+        ).fetchone()
+        return float(row["spend"] or 0.0)
+
     def list_keys(self) -> list[dict[str, Any]]:
-        rows = self.db.fetchall("SELECT * FROM gateway_keys ORDER BY created_at DESC")
-        return [self._payload(row) for row in rows]
+        conn = self.db.read()
+        rows = conn.execute("SELECT * FROM gateway_keys ORDER BY created_at DESC").fetchall()
+        spend = {
+            row["key_id"]: float(row["spend"] or 0.0)
+            for row in conn.execute(_SPEND_SQL.format(where="WHERE gc.key_id IS NOT NULL")).fetchall()
+        }
+        return [self._payload(row, spend.get(row["id"], 0.0)) for row in rows]
 
     def get_key(self, key_id: str) -> dict[str, Any]:
-        row = self.db.fetchone("SELECT * FROM gateway_keys WHERE id = ?", (key_id,))
+        conn = self.db.read()
+        row = conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone()
         if row is None:
             raise NotFound(f"gateway key {key_id!r} not found")
-        return self._payload(row)
+        return self._payload(row, self._spend_for_key(conn, key_id))
+
+    def list_calls(self, key: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """Recent gateway model calls (owner-token calls included; key_id is null for them)."""
+        conn = self.db.read()
+        where = ""
+        params: list[Any] = []
+        if key:
+            where = "WHERE gc.key_name = ? OR gc.key_id = ?"
+            params.extend([key, key])
+        sql = f"""SELECT gc.id, gc.key_id, gc.key_name, gc.caller, gc.agent_id, a.name AS agent_name, gc.run_id, gc.session_id,
+                         gc.thread_key, gc.created_at, r.status AS run_status, r.termination_reason,
+                         COALESCE((SELECT SUM(r2.cost_usd) FROM runs r2 WHERE r2.session_id = gc.session_id), 0) AS cost_usd
+                  FROM gateway_calls gc
+                  LEFT JOIN runs r ON r.id = gc.run_id
+                  LEFT JOIN agents a ON a.id = gc.agent_id
+                  {where}
+                  ORDER BY gc.created_at DESC, gc.rowid DESC LIMIT ?"""
+        rows = conn.execute(sql, (*params, max(1, min(int(limit), 200)))).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "key_id": row["key_id"],
+                "key_name": row["key_name"] or None,
+                "caller": row["caller"],
+                "agent": row["agent_name"] or "",
+                "agent_id": row["agent_id"],
+                "run_id": row["run_id"],
+                "session_id": row["session_id"],
+                "thread_key": row["thread_key"],
+                "run_status": row["run_status"],
+                "termination_reason": row["termination_reason"],
+                "cost_usd": round(float(row["cost_usd"] or 0.0), 6),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
 
     def create_key(self, data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(data, dict):
@@ -159,7 +237,7 @@ class GatewayKeyService:
                     "rate_limit_rpm": rate_limit,
                 },
             )
-            return {**self._payload(conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone()), "key": secret}
+            return {**self._payload(conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone(), 0.0), "key": secret}
 
     def update_key(self, key_id: str, data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(data, dict):
@@ -198,7 +276,8 @@ class GatewayKeyService:
                 (jdump(allowed), max_budget, max_wait, rate_limit, int(enabled), now_iso(), key_id),
             )
             append_audit(conn, "owner", "gateway_key.updated", "gateway_key", key_id, {"name": row["name"], "changes": changes})
-            return self._payload(conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone())
+            fresh = conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone()
+            return self._payload(fresh, self._spend_for_key(conn, key_id))
 
     def delete_key(self, key_id: str) -> dict[str, Any]:
         with self.db.write() as conn:
