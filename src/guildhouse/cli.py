@@ -1,0 +1,788 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import time
+import webbrowser
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from . import __version__
+from .config import ConfigError, ensure_initialized, load_config
+from .state import AppState
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, help="Guildhouse — long-lived agents. Bounded delegation. Receipts for everything.")
+agent_app = typer.Typer(no_args_is_help=True, help="Manage long-lived agents and their charters.")
+run_app = typer.Typer(no_args_is_help=True, help="Inspect and cancel runs.")
+approvals_app = typer.Typer(no_args_is_help=True, help="Human approval inbox.")
+msg_app = typer.Typer(no_args_is_help=True, help="Durable messages to agents.")
+audit_app = typer.Typer(no_args_is_help=True, help="Hash-chained audit log.")
+app.add_typer(agent_app, name="agent")
+app.add_typer(run_app, name="run")
+app.add_typer(approvals_app, name="approvals")
+app.add_typer(msg_app, name="msg")
+app.add_typer(audit_app, name="audit")
+
+console = Console()
+
+
+@dataclass
+class CliCtx:
+    data: Path
+    url: str
+    json_out: bool
+
+
+@app.callback()
+def _root(
+    ctx: typer.Context,
+    data: str = typer.Option(None, "--data", envvar="GUILDHOUSE_DATA", help="Data directory (default: ~/.guildhouse)."),
+    url: str = typer.Option(None, "--url", envvar="GUILDHOUSE_URL", help="Server URL for control commands (default: from config)."),
+    as_json: bool = typer.Option(False, "--json", help="Print raw JSON."),
+) -> None:
+    ctx.obj = CliCtx(data=Path(data).expanduser() if data else Path("~/.guildhouse").expanduser(), url=url or "", json_out=as_json)
+
+
+# ------------------------------------------------------------------ helpers
+def _emit_json(obj: Any) -> None:
+    typer.echo(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+
+
+def _api(ctx: typer.Context) -> tuple[httpx.Client, str, str]:
+    c: CliCtx = ctx.obj
+    cfg = load_config(c.data) if (c.data / "guildhouse.toml").exists() else None
+    token = os.environ.get("GUILDHOUSE_TOKEN") or (cfg.token if cfg else "")
+    base = c.url or f"http://127.0.0.1:{cfg.port if cfg else 8787}"
+    if not token:
+        console.print(f"[red]No API token found in {c.data}.[/red] Run [bold]guild init[/bold] or pass [bold]--data[/bold].")
+        raise typer.Exit(1)
+    client = httpx.Client(base_url=base, headers={"Authorization": f"Bearer {token}"}, timeout=120.0)
+    return client, base, token
+
+
+def _call(ctx: typer.Context, method: str, path: str, *, expect: tuple[int, ...] = (200, 201), **kwargs: Any) -> Any:
+    client, base, _ = _api(ctx)
+    try:
+        with client:
+            resp = client.request(method, path, **kwargs)
+    except httpx.ConnectError:
+        console.print(
+            f"[red]Cannot reach Guildhouse at {base}.[/red]\nStart it with [bold]guild serve[/bold] or [bold]guild demo[/bold] "
+            "(or point --url / GUILDHOUSE_URL at a running instance)."
+        )
+        raise typer.Exit(1) from None
+    if resp.status_code not in expect:
+        detail = resp.text
+        try:
+            j = resp.json()
+            detail = j.get("error", {}).get("message") or j.get("detail") or detail
+        except ValueError:
+            pass
+        console.print(f"[red]HTTP {resp.status_code}[/red]: {detail}")
+        raise typer.Exit(1)
+    try:
+        return resp.json()
+    except ValueError:
+        return resp.text
+
+
+def _server_hint(args: str = "") -> str:
+    return f"[dim]guild {args}[/dim]"
+
+
+def _status_style(status: str) -> str:
+    return {
+        "completed": "green",
+        "partial": "yellow",
+        "failed": "red",
+        "cancelled": "dim",
+        "running": "cyan",
+        "queued": "blue",
+        "waiting_approval": "magenta",
+        "waiting_children": "magenta",
+    }.get(status, "white")
+
+
+def _prep_state(data_dir: Path, *, with_demo_scripts: bool = True) -> tuple[AppState, Any]:
+    cfg = ensure_initialized(data_dir)
+    state = AppState(cfg, mock_scripts=_scripts() if with_demo_scripts else None)
+    return state, cfg
+
+
+def _scripts() -> dict:
+    from .demo import build_demo_scripts
+
+    return build_demo_scripts()
+
+
+# --------------------------------------------------------------- local cmds
+@app.command()
+def version() -> None:
+    """Print the Guildhouse version."""
+    typer.echo(__version__)
+
+
+@app.command()
+def init(
+    ctx: typer.Context,
+    show_token: bool = typer.Option(True, "--token/--no-token", help="Print the generated owner token."),
+) -> None:
+    """Create data directory, workspace, token and a starter guildhouse.toml."""
+    c: CliCtx = ctx.obj
+    cfg = ensure_initialized(c.data)
+    panel = [
+        f"[bold]Data[/bold]       {cfg.data_dir}",
+        f"[bold]Workspace[/bold]  {cfg.workspace}",
+        f"[bold]Config[/bold]     {cfg.data_dir / 'guildhouse.toml'}",
+        "",
+        "Next:",
+        "  [bold]guild demo[/bold]      zero-key guided demo with a scripted offline model",
+        "  [bold]guild serve[/bold]     start the control plane + WebUI on 127.0.0.1:8787",
+        "  [bold]guild prove[/bold]     run the 12-scenario invariant suite",
+    ]
+    if show_token:
+        panel += ["", f"[bold]Owner token[/bold]  [yellow]{cfg.token}[/yellow]"]
+    console.print(Panel("\n".join(panel), title="Guildhouse initialised", border_style="green"))
+
+
+@app.command()
+def token(ctx: typer.Context) -> None:
+    """Print the owner token for this data directory."""
+    c: CliCtx = ctx.obj
+    cfg = load_config(c.data)
+    if not cfg.token:
+        console.print("[red]No token yet.[/red] Run [bold]guild init[/bold].")
+        raise typer.Exit(1)
+    typer.echo(cfg.token)
+
+
+@app.command()
+def serve(
+    ctx: typer.Context,
+    host: str = typer.Option(None, help="Bind host (default from guildhouse.toml: 127.0.0.1)."),
+    port: int = typer.Option(None, help="Bind port (default from guildhouse.toml: 8787)."),
+) -> None:
+    """Start the control plane, REST/SSE API and WebUI."""
+    import uvicorn
+
+    from .api import create_app, validate_bind
+
+    c: CliCtx = ctx.obj
+    cfg = ensure_initialized(c.data)
+    bind_host = host or cfg.host
+    bind_port = port or cfg.port
+    try:
+        validate_bind(bind_host, cfg.allow_remote)
+    except ConfigError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    state = AppState(cfg, mock_scripts=_scripts())
+    display_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::") else bind_host
+    console.print(f"[green]Guildhouse[/green] listening on [bold]http://{display_host}:{bind_port}[/bold]")
+    console.print(f"Owner token: [yellow]{cfg.token}[/yellow]  (also stored in {cfg.token_path})")
+    if not cfg.allow_remote and bind_host not in ("127.0.0.1", "localhost", "::1"):
+        pass
+    uvicorn.run(create_app(state), host=bind_host, port=bind_port, log_level="warning")
+
+
+@app.command()
+def demo(
+    ctx: typer.Context,
+    host: str = typer.Option(None, help="Bind host (default 127.0.0.1)."),
+    port: int = typer.Option(8787, help="Port for the demo server."),
+    open_browser: bool = typer.Option(False, "--open", help="Open the WebUI in your browser."),
+    no_serve: bool = typer.Option(False, "--no-serve", help="Seed the demo and print ids without starting a server."),
+) -> None:
+    """Zero-key guided demo: seeded workspace, scripted agents, a live delegation and an approval."""
+    import uvicorn
+
+    from .api import create_app, validate_bind
+    from .demo import prepare_demo
+
+    c: CliCtx = ctx.obj
+    demo_dir = c.data / "demo"
+    cfg = ensure_initialized(demo_dir)
+    state = AppState(cfg, mock_scripts=_scripts())
+    out = prepare_demo(state)
+    url = f"http://127.0.0.1:{port}"
+    if no_serve:
+        _emit_json({"data_dir": str(cfg.data_dir), "url": url, "token": cfg.token, **out})
+        state.db.close()
+        return
+    bind_host = host or "127.0.0.1"
+    try:
+        validate_bind(bind_host, cfg.allow_remote)
+    except ConfigError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    console.print(
+        Panel(
+            "\n".join(
+                [
+                    f"WebUI     [bold cyan]{url}[/bold cyan]",
+                    f"Owner token [yellow]{cfg.token}[/yellow]",
+                    "",
+                    "The demo run starts automatically in the background:",
+                    "  1. chief delegates to scout + auditor in parallel",
+                    "  2. auditor asks for approval to read secrets/prod.env",
+                    "  3. open Approvals ([bold]A[/bold]) → approve → the run resumes and publishes review.md",
+                    "",
+                    f"Run id: {out['run_id']}",
+                    f"Data:   {cfg.data_dir}",
+                ]
+            ),
+            title="Guildhouse demo — offline (mock provider, no keys needed)",
+            border_style="cyan",
+        )
+    )
+    if open_browser:
+        webbrowser.open(url)
+    uvicorn.run(create_app(state), host=bind_host, port=port, log_level="warning")
+
+
+@app.command()
+def prove(
+    ctx: typer.Context,
+    only: str = typer.Option(None, "--only", help="Comma-separated scenario names."),
+    json_out: bool = typer.Option(False, "--json", help="Print raw JSON."),
+) -> None:
+    """Run the deterministic invariant suite (12 scenarios, offline mock provider)."""
+    from .prove import run_proofs
+
+    c: CliCtx = ctx.obj
+    selected = [s.strip() for s in only.split(",") if s.strip()] if only else None
+    results = asyncio.run(run_proofs(only=selected))
+    ok_count = sum(1 for r in results if r.ok)
+    if c.json_out or json_out:
+        _emit_json({"passed": ok_count, "total": len(results), "results": [r.__dict__ for r in results]})
+    else:
+        table = Table(title=f"guild prove — {ok_count}/{len(results)} invariants hold", show_lines=False)
+        table.add_column("", width=2)
+        table.add_column("Scenario", style="bold")
+        table.add_column("ms", justify="right", style="dim")
+        table.add_column("Evidence")
+        for r in results:
+            mark = "[green]✓[/green]" if r.ok else "[red]✗[/red]"
+            detail = r.detail if r.ok else f"[red]{r.detail}[/red]"
+            table.add_row(mark, r.name, str(r.ms), detail)
+        console.print(table)
+    if ok_count != len(results):
+        raise typer.Exit(1)
+
+
+@app.command()
+def mcp(ctx: typer.Context) -> None:
+    """Run the MCP stdio server (needs the optional extra: pip install 'guildhouse[mcp]')."""
+    c: CliCtx = ctx.obj
+    try:
+        from .mcp_server import run_stdio
+    except ImportError as exc:
+        console.print(
+            f"[red]MCP extra is not installed:[/red] {exc}\nInstall it with: [bold]uv pip install 'guildhouse\\[mcp]'[/bold]"
+        )
+        raise typer.Exit(1) from None
+    run_stdio(c.data, c.url or None)
+
+
+# --------------------------------------------------------------- HTTP cmds
+@app.command()
+def status(ctx: typer.Context) -> None:
+    """Show guild totals, active runs and pending approvals."""
+    data = _call(ctx, "GET", "/api/v1/overview")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    t = data["totals"]
+    table = Table(title="Guildhouse — overview", show_header=False, box=None)
+    table.add_column(style="bold")
+    table.add_column()
+    table.add_row("Agents", f"{t['agents']} ({t['agents_active']} active)")
+    table.add_row("Runs", f"{t['runs_total']} total, {t['runs_active']} active")
+    table.add_row("Pending approvals", "[magenta]" + str(t["pending_approvals"]) + "[/magenta]" if t["pending_approvals"] else "0")
+    table.add_row("Spend", f"${t['spend_usd']:.4f}")
+    console.print(table)
+    runs = data["recent_runs"][:8]
+    if runs:
+        rt = Table(title="Recent runs")
+        rt.add_column("run", style="dim")
+        rt.add_column("agent", style="bold")
+        rt.add_column("status")
+        rt.add_column("cost", justify="right")
+        rt.add_column("goal")
+        for r in runs:
+            rt.add_row(r["id"], r["agent_name"], f"[{_status_style(r['status'])}]{r['status']}[/{_status_style(r['status'])}]", f"${r['cost_usd']:.4f}", r["goal"][:60])
+        console.print(rt)
+    if t["pending_approvals"]:
+        console.print("[magenta]Needs you:[/magenta] run [bold]guild approvals ls[/bold]")
+
+
+def _print_agent(a: dict[str, Any]) -> None:
+    ch = a["charter"]
+    console.print(
+        Panel(
+            "\n".join(
+                [
+                    f"[bold]{a['name']}[/bold] — {a['title']}  [{_status_style('completed') if a['status'] == 'active' else 'dim'}]{a['status']}[/]  charter v{a['version']}",
+                    f"[dim]{ch['identity']}[/dim]",
+                    "",
+                    f"[bold]Domain[/bold]  {ch['domain']}",
+                    f"[bold]Scope[/bold]   {ch['scope']}",
+                    f"[bold]Model[/bold]   {ch['model']}",
+                    f"[bold]Tools[/bold]   {', '.join(ch['tools'])}",
+                    f"[bold]Delegates[/bold] {', '.join(ch['delegates'].get('roles') or []) or '—'} (depth {ch['delegates'].get('max_depth')}, parallel {ch['delegates'].get('max_parallel')}, max {ch['delegates'].get('max_dispatches')})",
+                    f"[bold]Budget[/bold]  ${ch['budget'].get('max_cost_usd')} cap · {ch['budget'].get('max_turns')} turns · {ch['budget'].get('max_wall_s')}s wall",
+                    f"[bold]Stats[/bold]   {a['stats']['runs_total']} runs · ${a['stats']['spend_usd']:.4f} spent",
+                ]
+            ),
+            title=f"agent:{a['name']}",
+            border_style="green" if a["status"] == "active" else "dim",
+        )
+    )
+
+
+@agent_app.command("ls")
+def agent_ls(ctx: typer.Context) -> None:
+    """List agents."""
+    data = _call(ctx, "GET", "/api/v1/agents")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Agents")
+    table.add_column("name", style="bold")
+    table.add_column("title")
+    table.add_column("status")
+    table.add_column("model")
+    table.add_column("delegates")
+    table.add_column("runs", justify="right")
+    table.add_column("spend", justify="right")
+    for a in data["agents"]:
+        ch = a["charter"]
+        table.add_row(
+            a["name"], a["title"], a["status"], ch["model"],
+            ", ".join(ch["delegates"].get("roles") or []) or "—",
+            str(a["stats"]["runs_total"]), f"${a['stats']['spend_usd']:.4f}",
+        )
+    console.print(table)
+    if not data["agents"]:
+        console.print("[dim]No agents yet. Create one with `guild agent new` or run `guild demo`.[/dim]")
+
+
+@agent_app.command("show")
+def agent_show(ctx: typer.Context, name: str = typer.Argument(..., help="Agent name or id.")) -> None:
+    """Show an agent's charter, stats, recent runs and messages."""
+    data = _call(ctx, "GET", f"/api/v1/agents/{name}")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    _print_agent(data)
+    if data["recent_runs"]:
+        table = Table(title="Recent runs")
+        table.add_column("run", style="dim")
+        table.add_column("status")
+        table.add_column("goal")
+        for r in data["recent_runs"][:8]:
+            table.add_row(r["id"], f"[{_status_style(r['status'])}]{r['status']}[/{_status_style(r['status'])}]", r["goal"][:70])
+        console.print(table)
+
+
+@agent_app.command("new")
+def agent_new(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help="Slug name (lowercase letters, digits, dashes)."),
+    title: str = typer.Option(None, help="Display title."),
+    identity: str = typer.Option("A careful long-lived specialist.", help="Identity statement."),
+    domain: str = typer.Option("Read-only code review.", help="Domain of responsibility."),
+    scope: str = typer.Option("Inspect files in scope and report evidence; never edit the workspace.", help="Scope statement."),
+    instructions: str = typer.Option("", help="Extra operating instructions."),
+    model: str = typer.Option("mock/demo-scout", help="Model as <provider>/<model>."),
+    tools: str = typer.Option("list_files,read_file,search_text", help="Comma-separated tools."),
+    roles: str = typer.Option("", help="Comma-separated agent names this agent may delegate to."),
+    allow: str = typer.Option("", help="Comma-separated agent names this agent may message."),
+    max_depth: int = typer.Option(1, min=0, max=2),
+    max_parallel: int = typer.Option(2, min=1, max=4),
+    max_dispatches: int = typer.Option(4, min=1, max=8),
+    max_turns: int = typer.Option(12, min=1, max=50),
+    max_cost: float = typer.Option(2.0, help="Per-assignment budget cap in USD."),
+    max_wall_s: int = typer.Option(300, min=5, max=3600),
+) -> None:
+    """Create an agent with charter version 1."""
+    tool_list = [t.strip() for t in tools.split(",") if t.strip()]
+    role_list = [r.strip() for r in roles.split(",") if r.strip()]
+    allow_list = [a.strip() for a in allow.split(",") if a.strip()]
+    charter = {
+        "identity": identity,
+        "domain": domain,
+        "scope": scope,
+        "instructions": instructions,
+        "model": model,
+        "tools": tool_list,
+        "delegates": {"roles": role_list, "max_parallel": max_parallel, "max_depth": max_depth, "max_dispatches": max_dispatches},
+        "messaging": {"allow": allow_list},
+        "budget": {"max_turns": max_turns, "max_cost_usd": max_cost, "max_wall_s": max_wall_s, "max_output_tokens": 2048},
+    }
+    payload: dict[str, Any] = {"name": name, "charter": charter}
+    if title:
+        payload["title"] = title
+    data = _call(ctx, "POST", "/api/v1/agents", json=payload)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(f"[green]Created agent[/green] [bold]{data['name']}[/bold] (charter v{data['version']}).")
+    _print_agent(data)
+
+
+@agent_app.command("pause")
+def agent_pause(ctx: typer.Context, name: str = typer.Argument(...)) -> None:
+    """Pause an agent (queued work stays queued until resumed)."""
+    data = _call(ctx, "PATCH", f"/api/v1/agents/{name}", json={"status": "paused"})
+    console.print(f"Paused [bold]{data['name']}[/bold]." if not ctx.obj.json_out else json.dumps(data))
+
+
+@agent_app.command("resume")
+def agent_resume(ctx: typer.Context, name: str = typer.Argument(...)) -> None:
+    """Resume a paused agent."""
+    data = _call(ctx, "PATCH", f"/api/v1/agents/{name}", json={"status": "active"})
+    console.print(f"Resumed [bold]{data['name']}[/bold]." if not ctx.obj.json_out else json.dumps(data))
+
+
+@app.command()
+def assign(
+    ctx: typer.Context,
+    agent: str = typer.Argument(..., help="Agent name."),
+    goal: str = typer.Argument(..., help="What the agent should do."),
+    budget: float = typer.Option(None, "--budget", help="Tree budget cap in USD (<= charter cap)."),
+    wait: bool = typer.Option(False, "--wait", help="Wait for the run to finish (approve in another shell if asked)."),
+    timeout: int = typer.Option(180, "--timeout", help="Seconds to wait with --wait."),
+) -> None:
+    """Assign work to a long-lived agent."""
+    payload: dict[str, Any] = {"goal": goal}
+    if budget is not None:
+        payload["budget_usd"] = budget
+    out = _call(ctx, "POST", f"/api/v1/agents/{agent}/assign", json=payload)
+    if not wait:
+        if ctx.obj.json_out:
+            _emit_json(out)
+        else:
+            console.print(f"[green]Assigned.[/green] run [bold]{out['run_id']}[/bold]  session {out['session_id']}")
+            console.print(f"Follow with [bold]guild run show {out['run_id']}[/bold]")
+        return
+    client, _, _ = _api(ctx)
+    deadline = time.monotonic() + timeout
+    last_status = None
+    shown_approvals: set[str] = set()
+    with client:
+        while time.monotonic() < deadline:
+            d = client.get(f"/api/v1/runs/{out['run_id']}").json()
+            run = d["run"]
+            if run["status"] != last_status and not ctx.obj.json_out:
+                console.print(f"[dim]status:[/dim] [{_status_style(run['status'])}]{run['status']}[/]")
+                last_status = run["status"]
+            for ap in d["approvals"]:
+                if ap["status"] == "pending" and ap["id"] not in shown_approvals:
+                    shown_approvals.add(ap["id"])
+                    if not ctx.obj.json_out:
+                        console.print(f"[magenta]Waiting for approval[/magenta] {ap['id']}: {ap['request'].get('summary')}  →  [bold]guild approvals approve {ap['id']}[/bold]")
+            if run["status"] in ("completed", "partial", "failed", "cancelled"):
+                if ctx.obj.json_out:
+                    _emit_json(d)
+                else:
+                    console.print(f"[bold]Finished:[/bold] [{_status_style(run['status'])}]{run['status']}[/] ({run['termination_reason']}) cost ${run['cost_usd']:.4f}")
+                    if run["summary"]:
+                        console.print(run["summary"])
+                    for a in d["artifacts"]:
+                        console.print(f"[green]Artifact[/green] {a['name']} ({a['size_bytes']} B)  id={a['id']}")
+                return
+            time.sleep(0.4)
+    console.print(f"[yellow]Timed out waiting.[/yellow] Check [bold]guild run show {out['run_id']}[/bold].")
+    raise typer.Exit(2)
+
+
+@run_app.command("ls")
+def run_ls(
+    ctx: typer.Context,
+    limit: int = typer.Option(20, min=1, max=200),
+    agent: str = typer.Option(None, "--agent"),
+    status: str = typer.Option(None, "--status"),
+) -> None:
+    """List recent runs."""
+    params: dict[str, Any] = {"limit": limit}
+    if agent:
+        params["agent_id"] = agent
+    if status:
+        params["status"] = status
+    data = _call(ctx, "GET", "/api/v1/runs", params=params)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Runs")
+    table.add_column("run", style="dim")
+    table.add_column("agent", style="bold")
+    table.add_column("status")
+    table.add_column("cost", justify="right")
+    table.add_column("turns", justify="right")
+    table.add_column("goal")
+    for r in data["runs"]:
+        st = r["status"]
+        table.add_row(r["id"], r["agent_name"], f"[{_status_style(st)}]{st}[/{_status_style(st)}]", f"${r['cost_usd']:.4f}", str(r["turns"]), r["goal"][:64])
+    console.print(table)
+
+
+@run_app.command("show")
+def run_show(ctx: typer.Context, run_id: str = typer.Argument(...)) -> None:
+    """Show a run tree, events summary, evidence, artifacts, approvals and budget."""
+    d = _call(ctx, "GET", f"/api/v1/runs/{run_id}")
+    if ctx.obj.json_out:
+        _emit_json(d)
+        return
+    run = d["run"]
+    st = run["status"]
+    console.print(
+        Panel(
+            "\n".join(
+                [
+                    f"[bold]{run['id']}[/bold] — [{_status_style(st)}]{st}[/] ({run['termination_reason'] or 'in progress'})",
+                    f"[bold]Agent[/bold]  {run['agent_name']} · charter v{run.get('charter_version', '?')} · depth {run['depth']}",
+                    f"[bold]Goal[/bold]   {run['goal']}",
+                    f"[bold]Cost[/bold]   ${run['cost_usd']:.4f}  ·  turns {run['turns']}  ·  budget ${d['session']['budget']['spent_usd']:.4f} / ${d['session']['budget']['cap_usd']:.2f}",
+                    (f"[bold]Summary[/bold]\n{run['summary']}" if run.get("summary") else ""),
+                    (f"[red]Error[/red] {run['error']}" if run.get("error") else ""),
+                ]
+            ).strip(),
+            title="run",
+            border_style=_status_style(st),
+        )
+    )
+    tree = Table(title="Run tree")
+    tree.add_column("depth", justify="right")
+    tree.add_column("agent", style="bold")
+    tree.add_column("run", style="dim")
+    tree.add_column("status")
+    tree.add_column("cost", justify="right")
+    for r in d["tree"]:
+        s = r["status"]
+        tree.add_row("  " * r["depth"] + str(r["depth"]), r["agent_name"], r["id"], f"[{_status_style(s)}]{s}[/{_status_style(s)}]", f"${r['cost_usd']:.4f}")
+    console.print(tree)
+    if d["approvals"]:
+        at = Table(title="Approvals")
+        at.add_column("id")
+        at.add_column("status")
+        at.add_column("request")
+        at.add_column("decision")
+        for a in d["approvals"]:
+            at.add_row(a["id"], a["status"], str(a["request"].get("summary", "")), a["decision_reason"] or "")
+        console.print(at)
+    if d["evidence"]:
+        et = Table(title=f"Evidence ({len(d['evidence'])})")
+        et.add_column("path", style="bold")
+        et.add_column("lines")
+        et.add_column("excerpt")
+        for e in d["evidence"][:16]:
+            et.add_row(e["path"], f"{e['line_start']}-{e['line_end']}", e["excerpt"].replace("\n", " ")[:90])
+        console.print(et)
+    for a in d["artifacts"]:
+        console.print(f"[green]Artifact[/green] {a['name']} · {a['size_bytes']} B · sha256 {a['sha256'][:16]}… · [dim]{a['id']}[/dim]")
+    if run["flags"]:
+        console.print("[magenta]Untrusted flags:[/magenta] " + ", ".join(sorted({f.get("pattern", "?") for f in run["flags"]})))
+    if st not in ("completed", "partial", "failed", "cancelled"):
+        console.print(f"[dim]Live: WebUI run page, or `guild run cancel {run['id']}` to stop.[/dim]")
+
+
+@run_app.command("cancel")
+def run_cancel(ctx: typer.Context, run_id: str = typer.Argument(...)) -> None:
+    """Cancel a run and its active descendants."""
+    data = _call(ctx, "POST", f"/api/v1/runs/{run_id}/cancel")
+    if ctx.obj.json_out:
+        _emit_json(data)
+    else:
+        console.print(f"[yellow]Cancelled[/yellow] {len(data['cancelled_ids'])} run(s): {', '.join(data['cancelled_ids'])}")
+
+
+@approvals_app.command("ls")
+def approvals_ls(ctx: typer.Context) -> None:
+    """List pending approvals."""
+    data = _call(ctx, "GET", "/api/v1/approvals", params={"status": "pending"})
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    rows = data["approvals"]
+    if not rows:
+        console.print("[green]No pending approvals.[/green]")
+        return
+    table = Table(title="Pending approvals")
+    table.add_column("id", style="bold magenta")
+    table.add_column("agent")
+    table.add_column("request")
+    table.add_column("run", style="dim")
+    table.add_column("created", style="dim")
+    for a in rows:
+        table.add_row(a["id"], a["agent_name"], a["request"].get("summary", ""), a["run_id"], a["created_at"])
+    console.print(table)
+
+
+def _decide(ctx: typer.Context, approval_id: str, decision: str, reason: str) -> None:
+    data = _call(ctx, "POST", f"/api/v1/approvals/{approval_id}/decision", json={"decision": decision, "reason": reason or ""})
+    if ctx.obj.json_out:
+        _emit_json(data)
+    else:
+        console.print(f"[green]{decision.capitalize()}d[/green] {approval_id}; run {data['run_id']} requeued.")
+
+
+@approvals_app.command("approve")
+def approvals_approve(ctx: typer.Context, approval_id: str = typer.Argument(...), reason: str = typer.Option("", "--reason")) -> None:
+    """Approve a pending request. The suspended run resumes from its checkpoint."""
+    _decide(ctx, approval_id, "approve", reason)
+
+
+@approvals_app.command("deny")
+def approvals_deny(ctx: typer.Context, approval_id: str = typer.Argument(...), reason: str = typer.Option("", "--reason")) -> None:
+    """Deny a pending request. The run resumes and receives an honest tool error."""
+    _decide(ctx, approval_id, "deny", reason)
+
+
+@msg_app.command("send")
+def msg_send(ctx: typer.Context, agent: str = typer.Argument(...), body: str = typer.Argument(...), subject: str = typer.Option("", "--subject")) -> None:
+    """Queue a durable message that starts a run for an idle agent."""
+    data = _call(ctx, "POST", "/api/v1/messages", json={"to": agent, "body": body, "subject": subject})
+    if ctx.obj.json_out:
+        _emit_json(data)
+    else:
+        console.print(f"[green]Queued[/green] {data['id']} for [bold]{agent}[/bold].")
+
+
+@msg_app.command("ls")
+def msg_ls(ctx: typer.Context, agent: str = typer.Argument(...)) -> None:
+    """Show recent messages for an agent."""
+    data = _call(ctx, "GET", f"/api/v1/agents/{agent}")
+    if ctx.obj.json_out:
+        _emit_json(data.get("recent_messages", []))
+        return
+    table = Table(title=f"Messages — {agent}")
+    table.add_column("created", style="dim")
+    table.add_column("from")
+    table.add_column("status")
+    table.add_column("subject")
+    table.add_column("body")
+    for m in data.get("recent_messages", [])[:20]:
+        table.add_row(m["created_at"], m["sender_kind"], m["status"], m["subject"][:30], m["body"].replace("\n", " ")[:70])
+    console.print(table)
+
+
+@app.command()
+def search(
+    ctx: typer.Context,
+    query: str = typer.Argument(...),
+    agent: str = typer.Option(None, "--agent"),
+    kind: str = typer.Option(None, "--kind", help="message | report | artifact"),
+    limit: int = typer.Option(20, min=1, max=50),
+) -> None:
+    """Full-text search across messages, reports and artifacts (CJK-friendly)."""
+    params: dict[str, Any] = {"q": query, "limit": limit}
+    if agent:
+        params["agent_id"] = agent
+    if kind:
+        params["kind"] = kind
+    data = _call(ctx, "GET", "/api/v1/search", params=params)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    rows = data["results"]
+    if not rows:
+        console.print("[dim]No matches.[/dim]")
+        return
+    for h in rows:
+        console.print(f"[bold]{h['kind']}[/bold] · {h['agent_name']} · {h['title'][:80]} [dim]({h['ref_id']})[/dim]")
+        console.print(f"  {h['snippet']}\n")
+
+
+@app.command()
+def usage(ctx: typer.Context, group_by: str = typer.Option("agent", "--group-by", help="agent | model | day")) -> None:
+    """Show token usage and cost from the engine's own ledger."""
+    data = _call(ctx, "GET", "/api/v1/usage", params={"group_by": group_by})
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    t = data["totals"]
+    console.print(f"[bold]Total[/bold] ${t['cost_usd']:.4f} · {t['calls']} calls · {t['prompt_tokens']} in / {t['completion_tokens']} out tokens")
+    table = Table(title=f"Usage by {group_by}")
+    table.add_column("key", style="bold")
+    table.add_column("label")
+    table.add_column("calls", justify="right")
+    table.add_column("in", justify="right")
+    table.add_column("out", justify="right")
+    table.add_column("cost", justify="right")
+    for r in data["rows"]:
+        table.add_row(str(r["key"]), str(r.get("label") or ""), str(r["calls"]), str(r["prompt_tokens"]), str(r["completion_tokens"]), f"${r['cost_usd']:.4f}")
+    console.print(table)
+
+
+@audit_app.command("verify")
+def audit_verify(ctx: typer.Context) -> None:
+    """Recompute the hash chain over the audit log."""
+    data = _call(ctx, "GET", "/api/v1/audit/verify")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    if data["ok"]:
+        console.print(f"[green]Audit chain valid[/green] — {data['checked']} entries, head {data['head_hash'][:16]}…")
+    else:
+        console.print(f"[red]Audit chain INVALID[/red] — {data}")
+        raise typer.Exit(1)
+
+
+@audit_app.command("ls")
+def audit_ls(ctx: typer.Context, limit: int = typer.Option(30, min=1, max=500)) -> None:
+    """List recent audit entries."""
+    data = _call(ctx, "GET", "/api/v1/audit", params={"limit": limit})
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Audit log")
+    table.add_column("seq", justify="right")
+    table.add_column("ts", style="dim")
+    table.add_column("actor")
+    table.add_column("action", style="bold")
+    table.add_column("subject")
+    for e in data["entries"]:
+        table.add_row(str(e["seq"]), e["ts"], e["actor"], e["action"], f"{e['subject_type']}:{e['subject_id']}")
+    console.print(table)
+    console.print(f"Chain: {'[green]valid[/green]' if data['chain']['ok'] else '[red]BROKEN[/red]'} ({data['chain'].get('checked', 0)} entries)")
+
+
+@audit_app.command("export")
+def audit_export(ctx: typer.Context, out: str = typer.Option(None, "--out", help="Write NDJSON to a file.")) -> None:
+    """Export the full audit log as NDJSON."""
+    client, _, _ = _api(ctx)
+    with client:
+        try:
+            resp = client.get("/api/v1/audit/export")
+        except httpx.ConnectError:
+            console.print("[red]Cannot reach the Guildhouse server.[/red]")
+            raise typer.Exit(1) from None
+    if resp.status_code != 200:
+        console.print(f"[red]HTTP {resp.status_code}[/red]: {resp.text[:200]}")
+        raise typer.Exit(1)
+    if out:
+        Path(out).write_text(resp.text, encoding="utf-8")
+        console.print(f"Wrote {len(resp.text.splitlines())} entries to {out}")
+    else:
+        typer.echo(resp.text, nl=False)
+
+
+def main() -> None:
+    try:
+        app()
+    except KeyboardInterrupt:  # pragma: no cover
+        sys.exit(130)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

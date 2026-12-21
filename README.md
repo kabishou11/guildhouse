@@ -1,0 +1,304 @@
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="Guildhouse — long-lived agents. Bounded delegation. Receipts for everything." width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml"><img src="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-181511.svg" alt="License: Apache-2.0"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-2b5a86.svg" alt="Python 3.11+"></a>
+  <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-stdio-d5472a.svg" alt="MCP stdio"></a>
+</p>
+
+# Guildhouse
+
+> **Long-lived agents. Bounded delegation. Receipts for everything.**
+
+**English** · [简体中文](README.zh-CN.md)
+
+Guildhouse is an open-source, self-hosted runtime for AI agent teams. Every agent holds a durable identity and an
+immutable, versioned **charter**. When work calls for it, an agent uses `delegate(role, brief)` to hand a bounded,
+read-only subtask to a teammate in a **fresh context** — in parallel, under a shared hard budget, with tools and
+scope strictly narrowed. Sensitive files wait for a human's seal. Every model call reserves and settles against a
+ledger. Every action lands in a hash-chained audit log.
+
+**CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
+
+[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+
+<p align="center">
+  <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
+</p>
+
+---
+
+## Quickstart (60 seconds)
+
+### Option A — zero-key demo from a release wheel
+
+```sh
+pip install https://github.com/kabishou11/guildhouse/releases/download/v0.1.0/guildhouse-0.1.0-py3-none-any.whl
+guild demo
+```
+
+### Option B — from source
+
+Requires [uv](https://docs.astral.sh/uv/), Node 24+ and npm.
+
+```sh
+git clone https://github.com/kabishou11/guildhouse.git
+cd guildhouse
+make install        # uv sync --extra dev --extra mcp  +  npm ci
+make web            # build the WebUI into src/guildhouse/static
+uv run guild demo
+```
+
+### Option C — Docker
+
+```sh
+docker compose up --build -d
+docker compose exec guildhouse guild token   # copy the owner token
+# open http://127.0.0.1:8787
+```
+
+`guild demo` needs **no API keys**. It seeds a tiny workspace and three chartered agents driven by a deterministic
+offline `mock` provider, then starts a live run:
+
+1. `chief` (Review Lead) delegates to `scout` and `auditor` **in parallel** — each child sees only its brief.
+2. `auditor` reaches `secrets/prod.env`, suspends cleanly and asks for **your approval**.
+3. You approve in the inbox (or `guild --data ~/.guildhouse/demo approvals approve <id>`). The exact same run resumes from its checkpoint.
+4. `chief` publishes `review.md` as a managed artifact. The timeline shows engine-collected evidence, the tree budget, and 3 injection flags from a booby-trapped runbook — flagged, escaped and ignored, never executed.
+
+Then try the CLI while the demo server is running (the demo's data dir is `~/.guildhouse/demo`):
+
+```sh
+guild --data ~/.guildhouse/demo approvals ls
+guild --data ~/.guildhouse/demo run ls
+guild --data ~/.guildhouse/demo search retry
+guild --data ~/.guildhouse/demo audit verify
+guild --data ~/.guildhouse/demo prove     # 12 invariants, offline, ~2s
+```
+
+---
+
+## Why Guildhouse
+
+[CodexLoom](https://github.com/yan5xu/codexloom) is the closest project in spirit: it makes long-lived Codex threads
+feel like an organization. Guildhouse is built for the next question: *can that organization do accountable work?*
+Here is the honest, pinned comparison. CodexLoom facts refer to commit
+[`332d4a8`](https://github.com/yan5xu/codexloom/commit/332d4a853719285aa5cfd8120c35fa804add4254) (2026-08-20, 394★ at the time of writing).
+
+| | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
+|---|---|---|
+| **License** | Elastic License 2.0 — source-available, no hosted-service use ([LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)) | **Apache-2.0** (OSI open source) |
+| **Runtime** | Built on Codex: wraps a shared `codex app-server` ([README](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/README.md), [handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)) | **Built-in governed loop** — no CLI lock-in |
+| **Models** | Wherever Codex runs | OpenAI-compatible (LiteLLM, vLLM, Ollama, DeepSeek, Qwen, OpenRouter…), Anthropic Messages, offline `mock` |
+| **Task-scoped delegation** | Agents coordinate asynchronously through durable messages and topics; no task-scoped child returned to a caller | **`delegate(role, brief)`**: fresh context, parallel fan-out + all-settled join, depth/parallel/dispatch caps, tools & scope narrowed, shared tree budget, engine-collected evidence |
+| **Defaults** | Its own audit documents new agents defaulting to `danger-full-access` with approval policy `never` ([audit, F-01](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/technical-debt-audit.md)) | **Read-only tools only** — no shell, no network, no repo writes. Sensitive reads require approval; artifacts are served by id |
+| **Control-plane auth** | Its audit documents an unauthenticated control plane with loopback trust and wildcard CORS — F-01 marked *Deferred* | **Bearer token on every API**, loopback bind by default, same-origin checks, no wildcard CORS; non-loopback binds need explicit opt-in |
+| **Durable state** | JSON/NDJSON file ledgers ([handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)) | **SQLite WAL**: short single-writer transactions, CAS attempt fencing, resumable checkpoints, gap-free event sequence |
+| **Crash semantics** | Not part of the documented durability model at this commit | A model call in flight at crash time becomes `outcome_unknown`: its reservation is charged, it is **never silently re-dispatched**. Committed tool/child/artifact steps never repeat |
+| **History search** | Open backlog item ([issue #91](https://github.com/yan5xu/codexloom/issues/91)) | **FTS5 trigram + LIKE fallback** for 2-char CJK; snippets, agent and kind filters |
+| **Receipts** | Its audit tracks open restore/CI gates (F-10 partial, F-16 open) | **Hash-chained audit log** (`guild audit verify`), usage ledger, hard tree budgets, **`guild prove`** 12-invariant suite |
+
+**What CodexLoom still does that Guildhouse does not (yet):** external channels (Feishu / Slack / Parall), Schedules,
+persistent Triggers, Topics, continuity across Codex Desktop & Mobile, a much more mature UI and a real community.
+Those are on our [roadmap](#roadmap--not-in-v01). CodexLoom deserves credit for proving the category.
+
+> Guildhouse is an independent project. No code or prose from CodexLoom was copied (its license is ELv2, ours is
+> Apache-2.0). Every CodexLoom statement above is pinned to a public permalink and re-checkable; read
+> [docs/comparison.md](docs/comparison.md) for the full analysis and exact quotes.
+
+---
+
+## `guild prove` — 12 invariants, not claims
+
+Anyone can write "secure" and "durable" in a README. Guildhouse ships the checks:
+
+```sh
+$ uv run guild prove
+✓ happy_path_isolation     3-run tree completed; 1 artifact; children saw only their briefs
+✓ parallel_fanout          both children reached the async barrier concurrently
+✓ path_jail                3 escapes denied, sensitive search skipped, valid read kept
+✓ approval_gate            suspend → approve → resume; deny yields honest error; double decision rejected
+✓ scope_depth_inheritance  tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked
+✓ budget_hard_stop         stopped after 2 calls at $1.0640 of $2.00; ledger reconciled
+✓ crash_recovery           mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls
+✓ cancel_cascade           3-run tree cancelled; approval expired; no calls after cancel; reservations cleared
+✓ untrusted_envelope       envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence
+✓ audit_chain_and_seq      8 events gap-free; chain of 9 entries verified; tamper detected at seq 1
+✓ search_cjk_english       trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work
+✓ api_auth_and_artifacts   401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated
+12/12 invariants hold
+```
+
+Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
+and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
+The pytest suite (33 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage.
+
+---
+
+## The model in 90 seconds
+
+| Concept | What it means |
+|---|---|
+| **Agent & charter** | A long-lived identity (`name`, `title`) plus an immutable, versioned **charter**: identity, domain, scope, standing instructions, model, tools, delegate roles, messaging allowlist, budget defaults. Amending publishes `v2`, `v3`…; runs already in flight keep the version they started under. |
+| **Assignment & run** | Sending work creates a session with a **tree budget**, a root run and a durable message. One agent handles one root assignment at a time; the queue is durable. |
+| **`delegate(role, brief)`** | The only tool that creates a child run. The child gets a fresh context containing **only** the brief, a subset of the parent's tools, a narrowed path scope, and a share of the same budget. Several delegate calls in one reply fan out in parallel and join all-settled before the parent continues. |
+| **Brief** | Strict schema, ≤ 8 KB: `goal` (8–4000 chars), `scope {will_touch, read_only: true, paths ⊆ parent}`, `output {evidence_required: true}`, `boundaries` (1–10), optional `deadline_ms`. Validated by the engine, not by vibes. |
+| **Evidence** | Collected by the **engine** from successful `read_file` / `search_text` calls in that run — never from the model's own claims. A child report whose brief required evidence but has none is flagged `evidence_missing`. |
+| **Approval** | Reading a sensitive path (`.env*`, `*.pem`, `*.key`, `secrets/`…) creates a durable, single-use approval keyed by run + tool call + argument hash. The run suspends at a checkpoint and frees its executor; approval resumes it. A cancelled run cannot be revived by an old seal. |
+| **Untrusted envelope** | Every tool result and child report is wrapped in a nonce-tagged `<untrusted>` envelope; tags inside content are escaped and instruction-like patterns are flagged. Matches are **flagged and escaped, never dropped** — a code review legitimately quotes suspicious strings. |
+| **Artifacts** | Agents publish deliverables with `write_artifact` into the managed store (SHA-256, served by id). They never edit the workspace. |
+| **Receipts** | Append-only, hash-chained `audit_log` (SQLite triggers reject UPDATE/DELETE), gap-free per-session event stream, usage ledger per model call, and a `guild audit verify` that recomputes the chain from genesis. |
+
+### Execution & crash semantics
+
+```
+queued → running → { waiting_approval | waiting_children } → queued → … → completed | partial | failed | cancelled
+```
+
+- **Single writer, short transactions.** Every state change commits atomically with the event it emits. No transaction is ever held across a model or tool call.
+- **Suspension is data.** Hitting an approval or a delegated child checkpoints the run, persists its status and ends the executor coroutine. A reconciler (query over committed state) requeues the run when a decision arrives or all children settle.
+- **Attempt fencing.** Claiming a run bumps its `attempt`; every later write is guarded by `AND attempt = ?`, so a stale or late task cannot overwrite newer state.
+- **Crash mid-call = `outcome_unknown`.** The request and its worst-case reservation are committed *before* dispatch. If the process dies before the response is committed, the next start charges the reservation conservatively, marks the call `outcome_unknown`, and fails the run honestly — no silent double-spend. Committed tool results, children, approvals and artifacts are idempotent on `(run, tool_call)` keys and are never repeated.
+- **Budget.** Each tree has one `cap_usd`. Before a model call the engine atomically reserves worst-case cost (`estimate input + max_output`); after the response it settles to actual usage. If actual usage exceeds the reservation, a `stop_flag` halts the whole tree. 80% emits one warning. Children share the root cap and never get budget of their own beyond it.
+- **Cancellation** is monotonic and cascades to the subtree: pending approvals become `cancelled`, active tasks are cancelled, reservations from in-flight calls are settled conservatively, and no further model calls happen.
+
+More detail, sequence diagrams and the schema: [docs/architecture.md](docs/architecture.md).
+
+<p align="center">
+  <img src="docs/assets/screenshot-run.png" alt="Guildhouse run dossier — delegation tree, live timeline, budget ledger, evidence and review.md artifact" width="100%">
+</p>
+
+---
+
+## Tools & security posture
+
+| Tool | What it can do | Limits |
+|---|---|---|
+| `list_files` | List files in the run's scope | 200 entries per call, symlinked dirs skipped, ignored dirs pruned |
+| `read_file` | Read UTF-8 text with line numbers | ≤ 400 lines / 256 KB, `O_NOFOLLOW` component walk, **sensitive paths need approval** |
+| `search_text` | Literal or regex search | ≤ 50 hits, skips binary/large files, **skips sensitive files entirely** |
+| `write_artifact` | Publish a deliverable to the artifact store | Simple filename, ≤ 256 KB, never touches the workspace, idempotent per tool call |
+| `delegate` | Spawn bounded child runs | Role allowlist, depth ≤ 2, per-run dispatch/parallel caps, scope ⊆ parent, tools ⊆ parent |
+| `send_message` | Queue durable work for a teammate | Recipient allowlist; returns immediately |
+
+**There is no shell tool, no network tool, no workspace-write tool, and no generic MCP tool bridge in v0.1.**
+Everything an agent can do is on that list.
+
+- **Local-first control plane.** `127.0.0.1:8787` by default. Every API route except `/api/v1/health` requires `Authorization: Bearer <token>` (auto-generated, mode `0600`, constant-time compared, failed attempts rate-limited). No wildcard CORS; state-changing requests with a foreign `Origin` get `403`. Non-loopback binds are refused unless `GUILDHOUSE_ALLOW_REMOTE=1`.
+- **Browser hygiene.** Strict CSP, `X-Frame-Options: DENY`, `nosniff`, no raw HTML rendering of model output, artifacts only by id and always as `Content-Disposition: attachment` on `/raw`.
+- **Prompt injection is contained, not "solved".** Read-only tools mean the worst case is a bad report, not `rm -rf`; untrusted envelopes + flags + human approval on sensitive reads add layers. Residual risks are documented in [docs/security.md](docs/security.md).
+
+---
+
+## Providers & budgets
+
+`mock/*` needs no configuration. Real providers live in `<data>/guildhouse.toml`; **keys are read from environment
+variables only** and never stored in the DB or exposed to the UI. A real model is callable only if it also has an
+explicit price — budgets cannot be enforced on unpriced models, so Guildhouse refuses to call them.
+
+```toml
+[providers.openai]                 # OpenAI-compatible: LiteLLM, vLLM, Ollama, DeepSeek, Qwen, OpenRouter…
+type = "openai"
+base_url = "http://127.0.0.1:4000/v1"   # e.g. LiteLLM proxy → any model
+api_key_env = "OPENAI_API_KEY"
+
+[providers.anthropic]
+type = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+
+[pricing."openai/gpt-4.1-mini"]
+input_per_mtok = 0.40
+output_per_mtok = 1.60
+# cache_read_per_mtok = 0.10
+
+[pricing."anthropic/claude-sonnet-4-5"]
+input_per_mtok = 3.00
+output_per_mtok = 15.00
+```
+
+Then set a charter's `model` to `openai/gpt-4.1-mini` or `anthropic/claude-sonnet-4-5`. The v0.1 adapters are
+non-streaming request/response; failed or unpriced calls fail the run with `provider_error` (no blind retries).
+Token counts for budget reservation are conservative estimates; overage flips the tree stop flag. See
+[docs/providers.md](docs/providers.md).
+
+---
+
+## CLI, HTTP API & MCP
+
+```text
+guild init | serve | demo | prove | mcp | token | status
+guild agent ls | show NAME | new NAME … | pause NAME | resume NAME
+guild assign AGENT "goal" [--budget 0.5] [--wait]
+guild run ls | show RUN_ID | cancel RUN_ID
+guild approvals ls | approve ID [--reason …] | deny ID [--reason …]
+guild msg send AGENT "body" [--subject …] | msg ls AGENT
+guild search "query" [--agent NAME] [--kind report|message|artifact]
+guild usage [--group-by agent|model|day]
+guild audit verify | ls | export [--out audit.ndjson]
+```
+
+Local lifecycle commands (`init`, `serve`, `demo`, `prove`, `token`, `mcp`) work offline. Control commands talk to a
+running server over HTTP using `<data>/token`; global flags are `--data`, `--url`, `--json` (before the subcommand,
+e.g. `guild --data ~/.guildhouse/demo --json run ls`). Full reference: [docs/cli.md](docs/cli.md).
+
+The REST API lives under `/api/v1` (agents, charters, assignments, messages, runs, approvals, artifacts, search,
+usage, audit, org, config) plus `GET /api/v1/sessions/{id}/stream?after_seq=N` for SSE. The stream replays committed
+events from the cursor and then tails; reconnect with `Last-Event-ID` or `after_seq` and nothing is lost or doubled.
+
+**MCP (stdio).** Any MCP client — Claude Code, Codex, Cursor — can use the office as a team of long-lived agents.
+Install the extra (`pip install 'guildhouse[mcp]'` or `uv sync --extra mcp`), keep `guild serve`/`guild demo`
+running, and register:
+
+```json
+{
+  "mcpServers": {
+    "guildhouse": {
+      "command": "guild",
+      "args": ["--data", "/Users/you/.guildhouse", "mcp"],
+      "env": { "GUILDHOUSE_URL": "http://127.0.0.1:8787" }
+    }
+  }
+}
+```
+
+For the demo data dir use `~/.guildhouse/demo`. Tools: `guildhouse_list_agents`, `guildhouse_assign` (async by
+default, optional wait), `guildhouse_get_run`, `guildhouse_search`, `guildhouse_list_approvals`. **Approvals are
+deliberately not an MCP tool** — a model must not be able to approve its own sensitive-file access. Details:
+[docs/mcp.md](docs/mcp.md).
+
+---
+
+## More screenshots
+
+| | |
+|---|---|
+| ![Agent file](docs/assets/screenshot-agent.png) **Agent file** — charter, delegation policy, budget, durable messages, assign composer | ![Ledger](docs/assets/screenshot-ledger.png) **Ledger** — usage by agent, daily burn, hash-chained audit explorer |
+| ![Search](docs/assets/screenshot-search.png) **Search** — FTS5 snippets across reports, messages and artifacts | ![Artifact](docs/assets/screenshot-artifact.png) **Artifact review** — rendered `review.md` from the demo run |
+
+---
+
+## Roadmap & not in v0.1
+
+**Deliberately not in v0.1** (so the core could be made boringly reliable first): Schedules, Triggers, Topics, external
+channels (Feishu / Slack / Telegram), workspace write tools or sandboxed execution, network egress tools, multi-tenant
+auth or multi-node workers, vector/semantic memory, provider-side streaming, an Anthropic `/v1/messages` ingress
+gateway for pointing Claude Code at Guildhouse, importing Codex/Claude thread history, and a PyPI release.
+
+**Next, roughly in order:**
+1. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
+2. Schedules & durable triggers (idempotent occurrences, like the messaging ledger already is).
+3. Channel gateways (Feishu / Slack) behind explicit membership + policy, with the same approval gates.
+4. Sandboxed, opt-in write tools (`worktree` isolation, command allowlists) and an egress allowlist with SSRF-safe fetch.
+5. Operational polish: retention/compaction for events, backup/restore drills, OTel GenAI spans, Helm chart.
+
+## Contributing, security & license
+
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
+- **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
+- **License:** [Apache-2.0](LICENSE). You can self-host it, embed it, modify it, and offer it as a service.
+- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
+
+<p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

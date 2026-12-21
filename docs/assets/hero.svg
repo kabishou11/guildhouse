@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-label="Guildhouse — long-lived agents. Bounded delegation. Receipts for everything.">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1.6" cy="1.6" r="1.1" fill="#181511" opacity="0.10"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1L9 5L0 9" fill="none" stroke="#181511" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="430" fill="#f2ecdf"/>
+  <rect width="1200" height="430" fill="url(#dots)"/>
+
+  <!-- brand -->
+  <g transform="translate(56, 38)">
+    <rect width="42" height="42" rx="10" fill="#181511"/>
+    <path d="M9 34V19L21 9l12 10v15" fill="none" stroke="#f2ecdf" stroke-width="2.8" stroke-linejoin="round"/>
+    <path d="M16 34V25h10v9" fill="none" stroke="#f2ecdf" stroke-width="2.8" stroke-linejoin="round"/>
+    <circle cx="21" cy="21" r="3" fill="#d5472a"/>
+    <circle cx="14" cy="20.5" r="1.7" fill="#f2ecdf"/>
+    <circle cx="28" cy="20.5" r="1.7" fill="#f2ecdf"/>
+  </g>
+  <text x="112" y="55" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600" letter-spacing="2.4" fill="#181511">GUILDHOUSE</text>
+  <text x="112" y="73" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="9" letter-spacing="1.9" fill="#7b7160">THE GOVERNED AGENT OFFICE · V0.1 · APACHE-2.0</text>
+
+  <!-- left: headline -->
+  <text x="56" y="142" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="10.5" letter-spacing="1.8" fill="#b1351b">◆  CHARTERED AGENTS · HUMAN SEALS · HARD BUDGETS</text>
+  <text x="53" y="212" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="60" font-weight="600" letter-spacing="-2" fill="#181511">Long-lived agents.</text>
+  <text x="53" y="274" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="60" font-weight="600" letter-spacing="-2" fill="#181511">Bounded delegation.</text>
+  <text x="53" y="336" font-family="Georgia, 'Iowan Old Style', 'Times New Roman', serif" font-size="60" font-style="italic" font-weight="500" letter-spacing="-1.5" fill="#d5472a">Receipts for everything.</text>
+
+  <!-- chips -->
+  <g font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="10" fill="#3f392f">
+    <rect x="56" y="366" width="112" height="26" rx="6" fill="#fbf8f1" stroke="#181511" stroke-opacity="0.55"/>
+    <text x="70" y="383">read-only tools</text>
+    <rect x="176" y="366" width="114" height="26" rx="6" fill="#fbf8f1" stroke="#181511" stroke-opacity="0.55"/>
+    <text x="190" y="383">human approvals</text>
+    <rect x="298" y="366" width="94" height="26" rx="6" fill="#fbf8f1" stroke="#181511" stroke-opacity="0.55"/>
+    <text x="312" y="383">hard budgets</text>
+    <rect x="400" y="366" width="148" height="26" rx="6" fill="#fbf8f1" stroke="#181511" stroke-opacity="0.55"/>
+    <text x="414" y="383">hash-chained audit</text>
+  </g>
+
+  <!-- right: diagram -->
+  <text x="806" y="86" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="9" letter-spacing="1.8" fill="#7b7160">ONE TASK TREE · FULL RECEIPTS</text>
+
+  <!-- edges -->
+  <path d="M934 156 C 934 180, 880 178, 882 208" fill="none" stroke="#181511" stroke-opacity="0.45" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+  <path d="M998 156 C 998 180, 1052 178, 1050 208" fill="none" stroke="#181511" stroke-opacity="0.45" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+
+  <!-- chief -->
+  <g transform="translate(886, 100)">
+    <rect x="3" y="3" width="156" height="54" rx="10" fill="#181511" opacity="0.9"/>
+    <rect width="156" height="54" rx="10" fill="#fbf8f1" stroke="#181511" stroke-width="1.6"/>
+    <rect x="0" y="0" width="6" height="54" rx="3" fill="#2b6a4b"/>
+    <text x="18" y="24" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600" fill="#181511">chief</text>
+    <text x="18" y="41" font-family="'IBM Plex Sans', Helvetica, Arial, sans-serif" font-size="10" fill="#7b7160">Review Lead · 3 turns</text>
+    <circle cx="142" cy="17" r="3.5" fill="#2b6a4b"/>
+  </g>
+
+  <!-- scout -->
+  <g transform="translate(806, 208)">
+    <rect x="3" y="3" width="150" height="54" rx="10" fill="#181511" opacity="0.9"/>
+    <rect width="150" height="54" rx="10" fill="#fbf8f1" stroke="#181511" stroke-width="1.6"/>
+    <rect x="0" y="0" width="6" height="54" rx="3" fill="#2b6a4b"/>
+    <text x="18" y="24" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600" fill="#181511">scout</text>
+    <text x="18" y="41" font-family="'IBM Plex Sans', Helvetica, Arial, sans-serif" font-size="10" fill="#7b7160">Codebase Scout</text>
+    <text x="102" y="18" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="8" fill="#2b6a4b">✓ DONE</text>
+  </g>
+
+  <!-- auditor -->
+  <g transform="translate(972, 208)">
+    <rect x="-3" y="-3" width="162" height="60" rx="13" fill="none" stroke="#d5472a" stroke-width="1.8" opacity="0.85"/>
+    <rect x="3" y="3" width="156" height="54" rx="10" fill="#181511" opacity="0.9"/>
+    <rect width="156" height="54" rx="10" fill="#fbf8f1" stroke="#181511" stroke-width="1.6"/>
+    <rect x="0" y="0" width="6" height="54" rx="3" fill="#d5472a"/>
+    <text x="18" y="24" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="12.5" font-weight="600" fill="#181511">auditor</text>
+    <text x="18" y="41" font-family="'IBM Plex Sans', Helvetica, Arial, sans-serif" font-size="10" fill="#7b7160">Security Auditor</text>
+    <text x="104" y="18" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="8" fill="#d5472a">✓ DONE</text>
+  </g>
+
+  <!-- approval stamp -->
+  <g transform="translate(1112, 158) rotate(7)">
+    <rect x="-44" y="-23" width="88" height="46" rx="5" fill="#fbf8f1" fill-opacity="0.86" stroke="#2b6a4b" stroke-width="2"/>
+    <rect x="-39" y="-18" width="78" height="36" rx="2.5" fill="none" stroke="#2b6a4b" stroke-width="0.8" opacity="0.6"/>
+    <text x="0" y="2" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#2b6a4b">APPROVED</text>
+    <text x="0" y="14" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="7" letter-spacing="1.4" fill="#2b6a4b">BY OWNER · 1 USE</text>
+  </g>
+
+  <!-- artifact card -->
+  <g transform="translate(958, 300)">
+    <rect x="3" y="3" width="200" height="56" rx="9" fill="#181511" opacity="0.9"/>
+    <rect width="200" height="56" rx="9" fill="#fbf8f1" stroke="#181511" stroke-width="1.6"/>
+    <rect x="12" y="13" width="30" height="30" rx="7" fill="#f2ecdf" stroke="#181511" stroke-opacity="0.6"/>
+    <path d="M21 22h11M21 27h11M21 32h7" stroke="#181511" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="52" y="26" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="12" font-weight="600" fill="#181511">review.md</text>
+    <text x="52" y="41" font-family="'IBM Plex Sans', Helvetica, Arial, sans-serif" font-size="9.5" fill="#7b7160">4 findings · engine evidence</text>
+    <rect x="141" y="-10" width="54" height="18" rx="4" fill="#fbf8f1" stroke="#2b6a4b" stroke-width="1.3" transform="rotate(-3 168 -1)"/>
+    <text x="168" y="3" text-anchor="middle" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="7.5" font-weight="700" letter-spacing="0.8" fill="#2b6a4b" transform="rotate(-3 168 -1)">PUBLISHED</text>
+  </g>
+
+  <!-- ledger notes -->
+  <g font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="9.5">
+    <text x="806" y="312" fill="#7b7160">37 events · gap-free seq</text>
+    <text x="806" y="330" fill="#2b6a4b">audit chain valid ✓</text>
+    <text x="806" y="348" fill="#7b7160">$0.0321 of $0.50 cap</text>
+    <rect x="806" y="357" width="132" height="7" rx="3.5" fill="#e8dfcd" stroke="#181511" stroke-opacity="0.5" stroke-width="0.8"/>
+    <rect x="806" y="357" width="9" height="7" rx="3.5" fill="#2b6a4b"/>
+  </g>
+</svg>

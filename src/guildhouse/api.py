@@ -1,0 +1,316 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+
+from . import __version__
+from .config import ConfigError, is_loopback_host
+from .events import format_event
+from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
+from .service import BadRequest, Conflict, NotFound, ServiceError
+from .state import AppState
+
+STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _static_dir() -> Path:
+    return Path(__file__).resolve().parent / "static"
+
+
+def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
+    limiter = LoginLimiter()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if manage_lifespan:
+            await state.start()
+        try:
+            yield
+        finally:
+            if manage_lifespan:
+                await state.stop()
+
+    app = FastAPI(title="Guildhouse", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.guildhouse = state
+
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        if request.method in STATE_CHANGING:
+            if not origin_allowed(request.headers.get("origin"), request.headers.get("host")):
+                return JSONResponse(
+                    {"error": {"code": "cross_origin_rejected", "message": "cross-origin state-changing requests are not allowed"}},
+                    status_code=403,
+                )
+        response = await call_next(request)
+        for key, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(key, value)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    @app.exception_handler(ServiceError)
+    async def service_error_handler(_request: Request, exc: ServiceError):
+        if isinstance(exc, NotFound):
+            code, status = "not_found", 404
+        elif isinstance(exc, Conflict):
+            code, status = "conflict", 409
+        elif isinstance(exc, BadRequest):
+            code, status = "bad_request", 400
+        else:
+            code, status = "error", 400
+        return JSONResponse({"error": {"code": code, "message": str(exc)}}, status_code=status)
+
+    def require_auth(request: Request) -> None:
+        client = request.client.host if request.client else "local"
+        if limiter.blocked(client):
+            raise HTTPException(status_code=429, detail="too many failed authentication attempts; wait a minute")
+        header = request.headers.get("authorization", "")
+        provided = header[7:].strip() if header.lower().startswith("bearer ") else None
+        if not token_matches(state.config.token, provided):
+            limiter.fail(client)
+            raise HTTPException(status_code=401, detail="authentication required", headers={"WWW-Authenticate": "Bearer"})
+        limiter.reset(client)
+
+    auth = Depends(require_auth)
+
+    # ------------------------------------------------------------- public
+    @app.get("/api/v1/health")
+    async def health():
+        return {"status": "ok", "name": "guildhouse", "version": __version__}
+
+    @app.get("/api/v1/me", dependencies=[auth])
+    async def me():
+        return {"ok": True, "role": "owner", "version": __version__}
+
+    @app.get("/api/v1/config", dependencies=[auth])
+    async def get_config():
+        cfg = state.config
+        return {
+            "version": __version__,
+            "workspace": str(cfg.workspace),
+            "data_dir": str(cfg.data_dir),
+            "host": cfg.host,
+            "port": cfg.port,
+            "providers": cfg.describe_providers(),
+            "max_concurrent_runs": cfg.max_concurrent_runs,
+        }
+
+    @app.get("/api/v1/overview", dependencies=[auth])
+    async def overview():
+        return {
+            "totals": state.service.stats(),
+            "recent_runs": state.service.list_runs(limit=12),
+            "pending_approvals": state.service.list_approvals(status="pending", limit=20),
+            "org": state.service.org_graph(),
+            "usage_today": state.service.usage_summary("day")["rows"][-1:] if state.service.usage_summary("day")["rows"] else [],
+        }
+
+    # ------------------------------------------------------------- agents
+    @app.get("/api/v1/agents", dependencies=[auth])
+    async def list_agents():
+        return {"agents": state.service.list_agents()}
+
+    @app.post("/api/v1/agents", dependencies=[auth], status_code=201)
+    async def create_agent(payload: dict[str, Any] = Body(...)):
+        return state.service.create_agent(payload)
+
+    @app.get("/api/v1/agents/{ref}", dependencies=[auth])
+    async def get_agent(ref: str):
+        return state.service.get_agent(ref)
+
+    @app.patch("/api/v1/agents/{ref}", dependencies=[auth])
+    async def update_agent(ref: str, payload: dict[str, Any] = Body(...)):
+        return state.service.update_agent(ref, payload)
+
+    @app.post("/api/v1/agents/{ref}/charters", dependencies=[auth], status_code=201)
+    async def create_charter(ref: str, payload: dict[str, Any] = Body(...)):
+        return state.service.create_charter(ref, payload)
+
+    @app.post("/api/v1/agents/{ref}/assign", dependencies=[auth], status_code=201)
+    async def assign(ref: str, payload: dict[str, Any] = Body(...)):
+        goal = payload.get("goal")
+        if not isinstance(goal, str):
+            raise BadRequest("goal must be a string")
+        budget = payload.get("budget_usd")
+        if budget is not None:
+            try:
+                budget = float(budget)
+            except (TypeError, ValueError) as exc:
+                raise BadRequest("budget_usd must be a number") from exc
+        out = state.service.assign(ref, goal, budget_usd=budget)
+        state.runtime.wake()
+        return out
+
+    # ------------------------------------------------------------ messages
+    @app.post("/api/v1/messages", dependencies=[auth], status_code=201)
+    async def send_message(payload: dict[str, Any] = Body(...)):
+        to = str(payload.get("to", ""))
+        body = str(payload.get("body", ""))
+        subject = str(payload.get("subject", ""))
+        out = state.service.send_message_to_agent(to, body, sender_kind="human", subject=subject, reply_to=payload.get("reply_to"))
+        state.runtime.wake()
+        return out
+
+    # ---------------------------------------------------------------- runs
+    @app.get("/api/v1/runs", dependencies=[auth])
+    async def list_runs(limit: int = Query(50, ge=1, le=200), agent_id: str | None = None, status: str | None = None, session_id: str | None = None):
+        return {"runs": state.service.list_runs(limit=limit, agent_id=agent_id, status=status, session_id=session_id)}
+
+    @app.get("/api/v1/runs/{run_id}", dependencies=[auth])
+    async def get_run(run_id: str):
+        return state.service.get_run(run_id)
+
+    @app.post("/api/v1/runs/{run_id}/cancel", dependencies=[auth])
+    async def cancel_run(run_id: str):
+        out = state.service.cancel_run(run_id, reason="owner cancelled", actor="owner")
+        state.runtime.cancel_tasks(out["cancelled_ids"])
+        state.runtime.wake()
+        return out
+
+    @app.get("/api/v1/sessions/{session_id}/stream")
+    async def session_stream(session_id: str, request: Request, after_seq: int = Query(0, ge=0)):
+        require_auth(request)
+        exists = state.db.fetchone("SELECT 1 AS x FROM sessions WHERE id = ?", (session_id,))
+        if not exists:
+            raise NotFound(f"session {session_id!r} not found")
+        last_header = request.headers.get("last-event-id")
+        cursor = after_seq
+        if cursor == 0 and last_header and last_header.isdigit():
+            cursor = int(last_header)
+
+        async def gen():
+            nonlocal cursor
+            idle = 0.0
+            yield "retry: 1000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                rows = await asyncio.to_thread(
+                    state.db.fetchall,
+                    "SELECT * FROM events WHERE session_id = ? AND session_seq > ? ORDER BY session_seq ASC LIMIT 200",
+                    (session_id, cursor),
+                )
+                if rows:
+                    idle = 0.0
+                    for row in rows:
+                        ev = format_event(row)
+                        cursor = ev["session_seq"]
+                        data = json.dumps(ev, ensure_ascii=False)
+                        yield f"id: {ev['session_seq']}\nevent: {ev['type']}\ndata: {data}\n\n"
+                    continue
+                if idle >= 15.0:
+                    idle = 0.0
+                    yield ": ping\n\n"
+                await asyncio.sleep(0.25)
+                idle += 0.25
+
+        return StreamingResponse(
+            gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # ----------------------------------------------------------- approvals
+    @app.get("/api/v1/approvals", dependencies=[auth])
+    async def list_approvals(status: str = "pending", limit: int = Query(100, ge=1, le=300)):
+        return {"approvals": state.service.list_approvals(status=status, limit=limit)}
+
+    @app.post("/api/v1/approvals/{approval_id}/decision", dependencies=[auth])
+    async def decide_approval(approval_id: str, payload: dict[str, Any] = Body(...)):
+        decision = str(payload.get("decision", ""))
+        reason = str(payload.get("reason", "") or "")
+        out = state.service.decide_approval(approval_id, decision, reason=reason, decided_by="owner")
+        state.runtime.wake()
+        return out
+
+    # ------------------------------------------------------------ artifacts
+    @app.get("/api/v1/artifacts/{artifact_id}", dependencies=[auth])
+    async def get_artifact(artifact_id: str):
+        return state.service.get_artifact(artifact_id)
+
+    @app.get("/api/v1/artifacts/{artifact_id}/raw", dependencies=[auth])
+    async def get_artifact_raw(artifact_id: str):
+        data, meta = state.service.get_artifact_raw(artifact_id)
+        filename = quote(meta["name"], safe="")
+        return Response(
+            content=data,
+            media_type=meta["mime"],
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}", "X-Content-Type-Options": "nosniff"},
+        )
+
+    # --------------------------------------------------------------- search
+    @app.get("/api/v1/search", dependencies=[auth])
+    async def search(q: str = Query("", max_length=200), agent_id: str | None = None, kind: str | None = None, limit: int = Query(20, ge=1, le=50)):
+        return {"query": q, "results": state.service.search(q, agent_id=agent_id, kind=kind, limit=limit)}
+
+    # ---------------------------------------------------------------- usage
+    @app.get("/api/v1/usage", dependencies=[auth])
+    async def usage(group_by: str = "agent"):
+        return state.service.usage_summary(group_by)
+
+    # ---------------------------------------------------------------- audit
+    @app.get("/api/v1/audit", dependencies=[auth])
+    async def audit(limit: int = Query(100, ge=1, le=500)):
+        return {"entries": state.service.audit_list(limit=limit), "chain": state.service.audit_verify()}
+
+    @app.get("/api/v1/audit/verify", dependencies=[auth])
+    async def audit_verify():
+        return state.service.audit_verify()
+
+    @app.get("/api/v1/audit/export", dependencies=[auth])
+    async def audit_export():
+        return PlainTextResponse(
+            state.service.audit_export(),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": 'attachment; filename="guildhouse-audit.ndjson"'},
+        )
+
+    # ------------------------------------------------------------------ org
+    @app.get("/api/v1/org", dependencies=[auth])
+    async def org():
+        return state.service.org_graph()
+
+    # --------------------------------------------------------------- static
+    static = _static_dir()
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def spa(full_path: str):
+        if full_path.startswith("api/"):
+            return JSONResponse({"error": {"code": "not_found", "message": "unknown API route"}}, status_code=404)
+        index = static / "index.html"
+        if not index.exists():
+            return JSONResponse(
+                {
+                    "name": "guildhouse",
+                    "message": "WebUI assets are not built. Run `make web` (or `cd web && npm install && npm run build`).",
+                    "api": "/api/v1/health",
+                    "docs": "https://github.com/kabishou11/guildhouse",
+                }
+            )
+        if full_path:
+            candidate = (static / full_path).resolve()
+            try:
+                candidate.relative_to(static.resolve())
+            except ValueError:
+                raise HTTPException(status_code=404, detail="not found") from None
+            if candidate.is_file():
+                headers = {"Cache-Control": "public, max-age=31536000, immutable"} if full_path.startswith("assets/") else {}
+                return FileResponse(candidate, headers=headers)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+    return app
+
+
+def validate_bind(config_host: str, allow_remote: bool) -> None:
+    if not is_loopback_host(config_host) and not allow_remote:
+        raise ConfigError(
+            "refusing to bind a non-loopback address without GUILDHOUSE_ALLOW_REMOTE=1; "
+            "Guildhouse is local-first and its API token is the only access control"
+        )

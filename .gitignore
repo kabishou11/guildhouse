@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv*/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node
+web/node_modules/
+web/dist/
+node_modules/
+
+# Built UI bundled into the Python package (rebuilt by `make web` / CI)
+src/guildhouse/static/*
+!src/guildhouse/static/.gitkeep
+
+# Local state
+.guildhouse/
+*.db
+*.db-wal
+*.db-shm
+.env
+.DS_Store
+playwright-report/
+test-results/
+screenshots/

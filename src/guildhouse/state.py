@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from typing import Any
+
+from .config import Config
+from .db import Database
+from .providers import ProviderRouter
+from .providers.mock import ScriptFn
+from .runtime import Runtime
+from .service import Service
+
+
+class AppState:
+    """Wires the database, provider router, service layer and runtime together."""
+
+    def __init__(
+        self,
+        config: Config,
+        mock_scripts: dict[str, ScriptFn] | None = None,
+        transports: dict[str, Any] | None = None,
+    ):
+        self.config = config
+        self.config.workspace.mkdir(parents=True, exist_ok=True)
+        self.db = Database(config.db_path)
+        self.router = ProviderRouter(config, mock_scripts, transports)
+        self.service = Service(self.db, config, self.router)
+        self.runtime = Runtime(self.db, config, self.service, self.router)
+        self._closed = False
+
+    async def start(self) -> None:
+        await self.runtime.start()
+
+    async def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        await self.runtime.stop()
+        await self.router.aclose()
+        self.db.close()
+
+    def wake(self) -> None:
+        self.runtime.wake()

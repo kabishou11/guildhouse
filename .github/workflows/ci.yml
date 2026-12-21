@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build WebUI
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install Python dependencies
+        run: uv sync --extra dev --extra mcp
+      - name: Lint
+        run: uv run ruff check src tests
+      - name: Test suite (unit, runtime, live HTTP/SSE, CLI, MCP)
+        run: uv run pytest -q
+      - name: Invariant proofs
+        run: uv run guild prove
+      - name: Build wheel + sdist
+        run: uv build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t guildhouse:ci .
+      - name: Smoke test the container
+        run: |
+          docker run -d --name gh-ci -p 127.0.0.1:8787:8787 guildhouse:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/api/v1/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8787/api/v1/health | grep -q '"status":"ok"'
+          docker rm -f gh-ci

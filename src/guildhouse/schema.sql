@@ -1,0 +1,250 @@
+-- Guildhouse v0.1 schema. All timestamps are ISO-8601 UTC strings.
+-- SQLite WAL + short single-writer transactions are the concurrency model.
+
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS charters (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  identity TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  instructions TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL,
+  tools TEXT NOT NULL,
+  delegates TEXT NOT NULL,
+  messaging TEXT NOT NULL,
+  budget TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (agent_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_charters_agent ON charters(agent_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  sender_kind TEXT NOT NULL CHECK (sender_kind IN ('human', 'agent', 'system')),
+  sender_agent_id TEXT,
+  reply_to TEXT,
+  subject TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'answered', 'failed', 'cancelled')),
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  delivered_at TEXT,
+  answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_queued ON messages(status, run_id);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  root_agent_id TEXT NOT NULL REFERENCES agents(id),
+  root_run_id TEXT,
+  budget_cap_usd REAL NOT NULL,
+  max_depth INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'failed', 'cancelled')),
+  next_seq INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  charter_id TEXT NOT NULL REFERENCES charters(id),
+  parent_run_id TEXT REFERENCES runs(id),
+  parent_tool_call_id TEXT,
+  depth INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL CHECK (kind IN ('root', 'delegation')),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'waiting_approval', 'waiting_children', 'completed', 'partial', 'failed', 'cancelled')),
+  termination_reason TEXT,
+  goal TEXT NOT NULL,
+  brief TEXT NOT NULL DEFAULT '{}',
+  scope_paths TEXT NOT NULL DEFAULT '["."]',
+  tools TEXT NOT NULL DEFAULT '[]',
+  checkpoint TEXT NOT NULL DEFAULT '{}',
+  attempt INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  error TEXT,
+  flags TEXT NOT NULL DEFAULT '[]',
+  cost_usd REAL NOT NULL DEFAULT 0,
+  reserved_usd REAL NOT NULL DEFAULT 0,
+  turns INTEGER NOT NULL DEFAULT 0,
+  active_ms INTEGER NOT NULL DEFAULT 0,
+  message_id TEXT,
+  reply_message_id TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_child_unique ON runs(parent_run_id, parent_tool_call_id) WHERE parent_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_runs_session ON runs(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+CREATE INDEX IF NOT EXISTS idx_runs_parent ON runs(parent_run_id);
+CREATE INDEX IF NOT EXISTS idx_runs_agent ON runs(agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  session_seq INTEGER NOT NULL,
+  run_id TEXT,
+  run_seq INTEGER NOT NULL DEFAULT 0,
+  type TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  ts TEXT NOT NULL,
+  UNIQUE (session_id, session_seq),
+  UNIQUE (run_id, run_seq)
+);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, session_seq);
+CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, run_seq);
+
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  call_index INTEGER NOT NULL,
+  attempt INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  request_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('prepared', 'completed', 'failed', 'outcome_unknown')),
+  response_json TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  reserved_usd REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE (run_id, call_index)
+);
+
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  root_run_id TEXT NOT NULL,
+  tool_call_id TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  args_hash TEXT NOT NULL,
+  request TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'cancelled')),
+  decision_reason TEXT,
+  decided_by TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(run_id, tool_call_id, args_hash) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_approvals_session ON approvals(session_id);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  tool_call_id TEXT,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  content BLOB NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (run_id, tool_call_id)
+);
+CREATE INDEX IF NOT EXISTS idx_artifacts_session ON artifacts(session_id);
+CREATE INDEX IF NOT EXISTS idx_artifacts_run ON artifacts(run_id);
+
+CREATE TABLE IF NOT EXISTS evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  line_start INTEGER,
+  line_end INTEGER,
+  excerpt TEXT NOT NULL,
+  excerpt_sha256 TEXT NOT NULL,
+  source_tool TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_run ON evidence(run_id, id);
+CREATE INDEX IF NOT EXISTS idx_evidence_session ON evidence(session_id);
+
+CREATE TABLE IF NOT EXISTS budget_trees (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+  cap_usd REAL NOT NULL,
+  spent_usd REAL NOT NULL DEFAULT 0,
+  reserved_usd REAL NOT NULL DEFAULT 0,
+  stop_flag INTEGER NOT NULL DEFAULT 0,
+  stop_reason TEXT,
+  warn_sent INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS usage_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  llm_call_id TEXT NOT NULL UNIQUE,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'actual',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usage_session ON usage_ledger(session_id);
+CREATE INDEX IF NOT EXISTS idx_usage_agent ON usage_ledger(agent_id);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  seq INTEGER PRIMARY KEY,
+  ts TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  subject_type TEXT NOT NULL DEFAULT '',
+  subject_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
+  data TEXT NOT NULL DEFAULT '{}',
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS audit_log_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS audit_log_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+  kind UNINDEXED,
+  ref_id UNINDEXED,
+  agent_id UNINDEXED,
+  session_id UNINDEXED,
+  title,
+  body,
+  tokenize = 'trigram'
+);

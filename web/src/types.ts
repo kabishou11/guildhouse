@@ -1,0 +1,333 @@
+export type RunStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_approval'
+  | 'waiting_children'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'cancelled'
+
+export const TERMINAL: RunStatus[] = ['completed', 'partial', 'failed', 'cancelled']
+
+export interface DelegatePolicy {
+  roles: string[]
+  max_parallel: number
+  max_depth: number
+  max_dispatches: number
+}
+
+export interface MessagingPolicy {
+  allow: string[]
+}
+
+export interface BudgetPolicy {
+  max_turns: number
+  max_cost_usd: number
+  max_wall_s: number
+  max_output_tokens: number
+}
+
+export interface Charter {
+  id: string
+  agent_id: string
+  version: number
+  identity: string
+  domain: string
+  scope: string
+  instructions: string
+  model: string
+  tools: string[]
+  delegates: DelegatePolicy
+  messaging: MessagingPolicy
+  budget: BudgetPolicy
+  created_at: string
+}
+
+export interface AgentStats {
+  runs_total: number
+  runs_active: number
+  spend_usd: number
+  pending_approvals: number
+}
+
+export interface Agent {
+  id: string
+  name: string
+  title: string
+  status: 'active' | 'paused'
+  created_at: string
+  updated_at: string
+  charter: Charter
+  version: number
+  stats: AgentStats
+}
+
+export interface Message {
+  id: string
+  agent_id: string
+  sender_kind: 'human' | 'agent' | 'system'
+  sender_agent_id: string | null
+  reply_to: string | null
+  subject: string
+  body: string
+  status: string
+  run_id: string | null
+  created_at: string
+  delivered_at: string | null
+  answered_at: string | null
+}
+
+export interface RunSummary {
+  id: string
+  session_id: string
+  agent_id: string
+  charter_id: string
+  parent_run_id: string | null
+  parent_tool_call_id: string | null
+  depth: number
+  kind: 'root' | 'delegation'
+  status: RunStatus
+  termination_reason: string | null
+  goal: string
+  brief: Record<string, unknown>
+  scope_paths: string[]
+  tools: string[]
+  attempt: number
+  summary: string | null
+  error: string | null
+  flags: Flag[]
+  cost_usd: number
+  reserved_usd: number
+  turns: number
+  active_ms: number
+  message_id: string | null
+  reply_message_id: string | null
+  created_at: string
+  started_at: string | null
+  ended_at: string | null
+  updated_at: string
+  agent_name?: string
+  agent_title?: string
+  session_title?: string
+  charter_version?: number
+}
+
+export interface AgentDetail extends Agent {
+  charters: Charter[]
+  recent_runs: RunSummary[]
+  recent_messages: Message[]
+}
+
+export interface Flag {
+  pattern: string
+  excerpt: string
+  source?: string
+}
+
+export interface RunEvent {
+  id?: number
+  session_id: string
+  session_seq: number
+  run_id: string | null
+  run_seq: number
+  type: string
+  payload: Record<string, any>
+  ts: string
+}
+
+export interface ApprovalRequest {
+  tool?: string
+  path?: string
+  summary?: string
+  reason?: string
+}
+
+export interface Approval {
+  id: string
+  session_id: string
+  run_id: string
+  root_run_id: string
+  tool_call_id: string
+  tool_name: string
+  args_hash: string
+  request: ApprovalRequest
+  status: 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled'
+  decision_reason: string | null
+  decided_by: string | null
+  created_at: string
+  decided_at: string | null
+  agent_id?: string
+  agent_name?: string
+  agent_title?: string
+  run_status?: RunStatus
+  run_goal?: string
+  session_title?: string
+  parent_run_id?: string | null
+  depth?: number
+}
+
+export interface ArtifactMeta {
+  id: string
+  session_id?: string
+  run_id?: string
+  agent_id?: string
+  name: string
+  mime: string
+  sha256: string
+  size_bytes: number
+  created_at?: string
+}
+
+export interface ArtifactDetail extends ArtifactMeta {
+  content: string | null
+}
+
+export interface Evidence {
+  id: number
+  run_id: string
+  session_id: string
+  path: string
+  line_start: number | null
+  line_end: number | null
+  excerpt: string
+  excerpt_sha256: string
+  source_tool: string
+  created_at: string
+}
+
+export interface BudgetTree {
+  cap_usd: number
+  spent_usd: number
+  reserved_usd: number
+  stop_flag: boolean
+  stop_reason: string | null
+}
+
+export interface SessionInfo {
+  id: string
+  title: string
+  root_agent_id: string
+  root_agent_name: string
+  root_run_id: string | null
+  budget_cap_usd: number
+  max_depth: number
+  status: 'active' | 'completed' | 'failed' | 'cancelled'
+  last_seq: number
+  created_at: string
+  updated_at: string
+  budget: BudgetTree
+}
+
+export interface UsageRow {
+  key?: string
+  label?: string
+  session_id?: string
+  run_id?: string
+  agent_id?: string
+  llm_call_id?: string
+  provider?: string
+  model?: string
+  prompt_tokens: number
+  completion_tokens: number
+  cache_read_tokens: number
+  cost_usd: number
+  calls?: number
+  source?: string
+  created_at?: string
+}
+
+export interface RunDetail {
+  run: RunSummary
+  session: SessionInfo
+  tree: RunSummary[]
+  events: RunEvent[]
+  approvals: Approval[]
+  artifacts: ArtifactMeta[]
+  evidence: Evidence[]
+  usage: UsageRow[]
+}
+
+export interface AuditEntry {
+  seq: number
+  ts: string
+  actor: string
+  action: string
+  subject_type: string
+  subject_id: string
+  session_id: string | null
+  data: Record<string, unknown>
+  prev_hash: string
+  hash: string
+}
+
+export interface ChainInfo {
+  ok: boolean
+  checked: number
+  head_hash?: string
+  error?: string
+  broken_seq?: number
+}
+
+export interface SearchHit {
+  kind: string
+  ref_id: string
+  agent_id: string
+  agent_name: string
+  agent_title: string
+  session_id: string | null
+  title: string
+  snippet: string
+}
+
+export interface OrgNode {
+  id: string
+  name: string
+  title: string
+  status: 'active' | 'paused'
+  model: string
+  version: number
+  delegates: string[]
+  identity: string
+  stats: AgentStats
+}
+
+export interface OrgGraph {
+  nodes: OrgNode[]
+  edges: { source: string; source_name: string; target: string | null; target_name: string }[]
+  totals: Totals
+}
+
+export interface Totals {
+  agents: number
+  agents_active: number
+  runs_total: number
+  runs_active: number
+  pending_approvals: number
+  sessions: number
+  spend_usd: number
+}
+
+export interface OverviewData {
+  totals: Totals
+  recent_runs: RunSummary[]
+  pending_approvals: Approval[]
+  org: OrgGraph
+  usage_today: UsageRow[]
+}
+
+export interface UsageSummary {
+  group_by: string
+  totals: { calls: number; prompt_tokens: number; completion_tokens: number; cache_read_tokens: number; cost_usd: number }
+  rows: Required<Pick<UsageRow, 'key' | 'label' | 'calls' | 'prompt_tokens' | 'completion_tokens' | 'cache_read_tokens' | 'cost_usd'>>[]
+}
+
+export interface ConfigInfo {
+  version: string
+  workspace: string
+  data_dir: string
+  host: string
+  port: number
+  providers: { name: string; type: string; base_url: string; key_present: boolean; models: string[]; api_key_env?: string }[]
+  max_concurrent_runs: number
+}

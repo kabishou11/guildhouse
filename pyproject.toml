@@ -1,0 +1,87 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "guildhouse"
+version = "0.1.0"
+description = "Governed runtime for long-lived AI agent teams: charters, bounded delegation, approvals, budgets, and receipts."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Zhu Lei", email = "kabishou11@users.noreply.github.com" }]
+keywords = ["ai-agents", "multi-agent", "agent-orchestration", "governance", "llm", "mcp", "self-hosted"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Framework :: FastAPI",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "pydantic>=2.7",
+  "httpx>=0.27",
+  "typer>=0.12",
+  "rich>=13.7",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2,<3"]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+guild = "guildhouse.cli:main"
+guildhouse = "guildhouse.cli:main"
+
+[tool.hatch.build]
+artifacts = ["src/guildhouse/static/**"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/guildhouse"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/tests",
+  "/docs",
+  "/web/src",
+  "/web/public",
+  "/web/package.json",
+  "/web/vite.config.ts",
+  "/web/tsconfig.json",
+  "/web/index.html",
+  "/pyproject.toml",
+  "/README.md",
+  "/README.zh-CN.md",
+  "/LICENSE",
+  "/Makefile",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["src/guildhouse/static", "web"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/guildhouse/api.py" = ["B008"]
