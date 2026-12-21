@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from .automations import AutomationService
+from .channels import ChannelService
 from .config import Config
 from .db import Database
 from .org import OrgService
@@ -30,7 +31,8 @@ class AppState:
         self.org = OrgService(self.db)
         self.topics = TopicService(self.db)
         self.automations = AutomationService(self.db)
-        self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics, automations=self.automations)
+        self.channels = ChannelService(self.db, retry_base_s=config.outbox_retry_base_s)
+        self.runtime = Runtime(self.db, config, self.service, self.router, topics=self.topics, automations=self.automations, channels=self.channels)
         self._closed = False
 
     async def start(self) -> None:

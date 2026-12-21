@@ -57,6 +57,12 @@ export const STATUS_META: Record<string, StatusMeta> = {
   waiting: { label: 'Waiting', color: '#a56b14', icon: Clock },
   resolved: { label: 'Resolved', color: '#2b6a4b', icon: Check },
   archived: { label: 'Archived', color: '#7b7160', icon: Ban },
+  sent: { label: 'Sent', color: '#2b6a4b', icon: Check },
+  sending: { label: 'Sending', color: '#2b5a86', icon: LoaderCircle },
+  replied: { label: 'Replied', color: '#2b6a4b', icon: Check },
+  ignored: { label: 'Ignored', color: '#7b7160', icon: Ban },
+  received: { label: 'Received', color: '#2b5a86', icon: Clock },
+  done: { label: 'Done', color: '#2b6a4b', icon: Check },
 }
 
 export function statusColor(status: string): string {

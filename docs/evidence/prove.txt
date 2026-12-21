@@ -2,16 +2,16 @@
 ┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃    ┃ Scenario                ┃  ms ┃ Evidence                                                                                           ┃
 ┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ ✓  │ happy_path_isolation    │  46 │ 3-run tree completed; 1 artifact; children saw only their briefs                                   │
-│ ✓  │ parallel_fanout         │  44 │ both children reached the async barrier concurrently                                               │
-│ ✓  │ path_jail               │  43 │ 3 escapes denied, sensitive search skipped, valid read kept                                        │
-│ ✓  │ approval_gate           │ 132 │ suspend → approve → resume; deny yields honest error; double decision rejected                     │
-│ ✓  │ scope_depth_inheritance │  46 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                 │
-│ ✓  │ budget_hard_stop        │  45 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                       │
-│ ✓  │ crash_recovery          │ 140 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls  │
-│ ✓  │ cancel_cascade          │ 640 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                │
-│ ✓  │ untrusted_envelope      │  45 │ envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence           │
-│ ✓  │ audit_chain_and_seq     │  51 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                           │
-│ ✓  │ search_cjk_english      │  45 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                   │
-│ ✓  │ api_auth_and_artifacts  │ 196 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated │
+│ ✓  │ happy_path_isolation    │  47 │ 3-run tree completed; 1 artifact; children saw only their briefs                                   │
+│ ✓  │ parallel_fanout         │  46 │ both children reached the async barrier concurrently                                               │
+│ ✓  │ path_jail               │  46 │ 3 escapes denied, sensitive search skipped, valid read kept                                        │
+│ ✓  │ approval_gate           │ 126 │ suspend → approve → resume; deny yields honest error; double decision rejected                     │
+│ ✓  │ scope_depth_inheritance │  49 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                 │
+│ ✓  │ budget_hard_stop        │  50 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                       │
+│ ✓  │ crash_recovery          │ 167 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls  │
+│ ✓  │ cancel_cascade          │ 645 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                │
+│ ✓  │ untrusted_envelope      │  47 │ envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence           │
+│ ✓  │ audit_chain_and_seq     │  50 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                           │
+│ ✓  │ search_cjk_english      │  49 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                   │
+│ ✓  │ api_auth_and_artifacts  │ 292 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated │
 └────┴─────────────────────────┴─────┴────────────────────────────────────────────────────────────────────────────────────────────────────┘

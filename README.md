@@ -23,7 +23,7 @@ ledger. Every action lands in a hash-chained audit log.
 
 **CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
 
-[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
@@ -133,7 +133,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (70 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (75 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -152,6 +152,7 @@ The pytest suite (70 tests) adds unit, adapter, fault-injection, live-server SSE
 | **Receipts** | Append-only, hash-chained `audit_log` (SQLite triggers reject UPDATE/DELETE), gap-free per-session event stream, usage ledger per model call, and a `guild audit verify` that recomputes the chain from genesis. |
 | **Team & Topics** | Reporting lines (one manager per agent, no cycles) and collaboration groups are explicit governance records. **Topics** are durable coordination records with one responsible agent, participants, a versioned brief (`summary`, `facts`, `next`, `limitations`), `waiting_on`, `result_ready`, evidence links and a contiguous causal activity log. Agents update them through `topic_update` (responsible: brief/waiting/result; participant: note). See [docs/team-and-topics.md](docs/team-and-topics.md). |
 | **Automations** | **Schedules** (cron + timezone) fire one idempotent occurrence message per slot (`schedule:<id>:<scheduled_at>`), coalesce missed runs and never duplicate on crash. **Triggers** turn signed webhooks (HMAC-SHA256, conditions, delivery-id dedupe, one-shot) and polled GitHub pull requests / workflow runs into durable messages; GitHub triggers baseline existing items on first poll. See [docs/automations.md](docs/automations.md). |
+| **Channels** | Governed external conversations: Connection (mock / Slack / Feishu / signed webhook bridge) → Conversation **Candidates** → **Memberships** (agent, purpose, role, guidance, trigger/reply/outbound policies, trust domain; new memberships start paused) → Inbox → normal root run → Outbox. External bodies arrive as untrusted envelopes; only final answers are delivered (reply-only unless proactive is granted); outbox delivery uses leases, 3 retries and manual retry. See [docs/channels.md](docs/channels.md). |
 
 ### Execution & crash semantics
 
@@ -288,19 +289,19 @@ deliberately not an MCP tool** — a model must not be able to approve its own s
 Telegram), workspace write tools or sandboxed execution, network egress tools, multi-tenant auth or multi-node workers,
 vector/semantic memory, provider-side streaming, an Anthropic `/v1/messages` ingress gateway for pointing Claude Code
 at Guildhouse, importing Codex/Claude thread history, and a PyPI release. (Topics, reporting lines, collaboration
-groups, schedules and webhook/GitHub triggers have landed on `main`; channel gateways are in progress.)
+groups, schedules, webhook/GitHub triggers and channels — mock, Slack, Feishu/Lark, signed webhook bridge — have landed
+on `main`.)
 
 **Next, roughly in order:**
-1. Channel gateways (Feishu / Lark, Slack, generic webhook) behind explicit conversation memberships + policy, with the same approval gates.
-2. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
-3. Sandboxed, opt-in write tools (`worktree` isolation, command allowlists) and an egress allowlist with SSRF-safe fetch.
-4. Operational polish: backup/restore drills, retention/compaction for events, OTel GenAI spans, Helm chart.
+1. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
+2. Sandboxed, opt-in write tools (`worktree` isolation, command allowlists) and an egress allowlist with SSRF-safe fetch.
+3. Operational polish: backup/restore drills, retention/compaction for events, OTel GenAI spans, Helm chart, PyPI release.
 
 ## Contributing, security & license
 
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
 - **License:** [MITNC-1.0](LICENSE) (MIT + NO CLAUDE, SPDX `LicenseRef-MITNC-1.0`). MIT-style permissions for everyone except Anthropic, PBC and its affiliates; independent developers and companies can self-host, embed, modify and offer it as a service. See `LICENSE` for the exact exclusion and flow-down terms. Artifacts of v0.1.0 published before 2026-12-21 remain under Apache-2.0; `main` and later releases are MITNC-1.0.
-- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
+- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

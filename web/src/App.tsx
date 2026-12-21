@@ -9,6 +9,7 @@ import {
   ListTodo,
   Lock,
   Network,
+  MessageSquare,
   Search as SearchIcon,
   Timer,
   Users,
@@ -29,6 +30,7 @@ import Team from './pages/Team'
 import Topics from './pages/Topics'
 import TopicDetail from './pages/TopicDetail'
 import Automations from './pages/Automations'
+import Channels from './pages/Channels'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -38,6 +40,7 @@ const NAV = [
   { to: '/runs', label: 'Runs', icon: GitBranch },
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/automations', label: 'Automations', icon: Timer },
+  { to: '/channels', label: 'Channels', icon: MessageSquare },
   { to: '/ledger', label: 'Ledger', icon: BookOpen },
   { to: '/search', label: 'Search', icon: SearchIcon },
 ]
@@ -160,6 +163,7 @@ export default function App() {
         <Route path="/runs/:id" element={<RunDetail />} />
         <Route path="/approvals" element={<Approvals />} />
         <Route path="/automations" element={<Automations />} />
+        <Route path="/channels" element={<Channels />} />
         <Route path="/ledger" element={<Ledger />} />
         <Route path="/search" element={<Search />} />
         <Route path="*" element={<Navigate to="/" replace />} />

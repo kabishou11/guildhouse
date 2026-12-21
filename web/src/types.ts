@@ -488,3 +488,98 @@ export interface TriggerInfo {
   webhook_path: string
   secret: string
 }
+
+// -------------------------------------------------------------- channels
+export type ChannelProvider = 'mock' | 'slack' | 'feishu' | 'webhook'
+
+export interface ChannelInfo {
+  id: string
+  name: string
+  provider: ChannelProvider
+  config: Record<string, any>
+  status: 'active' | 'disabled'
+  membership_count: number
+  active_membership_count: number
+  events_path: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ChannelAddress {
+  id: string
+  channel_id: string
+  agent_id: string
+  agent_name: string
+  external_id: string
+  display_name: string
+}
+
+export interface ChannelCandidate {
+  id: string
+  channel_id: string
+  external_conversation_id: string
+  display_name: string
+  conversation_kind: string
+  discovered_at: string
+}
+
+export interface Membership {
+  id: string
+  channel_id: string
+  channel_name: string
+  channel_provider: ChannelProvider
+  external_conversation_id: string
+  display_name: string
+  conversation_kind: 'group' | 'dm'
+  agent_id: string
+  agent_name: string
+  agent_title: string
+  purpose: string
+  role: string
+  guidance: string
+  trigger_policy: 'mention' | 'all' | 'none'
+  reply_policy: 'final_only' | 'none'
+  outbound_policy: 'reply_only' | 'proactive' | 'none'
+  trust_domain: string
+  status: 'paused' | 'active'
+  version: number
+  created_at: string
+  updated_at: string
+}
+
+export interface InboxRow {
+  id: string
+  channel_id: string
+  membership_id: string | null
+  external_message_id: string
+  external_conversation_id: string
+  sender_id: string
+  sender_name: string
+  body: string
+  thread_id: string | null
+  mentions: string[]
+  status: 'received' | 'queued' | 'ignored' | 'failed' | 'replied' | 'done'
+  message_id: string | null
+  run_id: string | null
+  outbox_id: string | null
+  received_at: string
+}
+
+export interface OutboxRow {
+  id: string
+  channel_id: string
+  membership_id: string | null
+  external_conversation_id: string
+  agent_id: string
+  run_id: string | null
+  inbox_message_id: string | null
+  thread_id: string | null
+  reply_to_external_id: string | null
+  body: string
+  status: 'queued' | 'sending' | 'sent' | 'failed'
+  attempts: number
+  last_error: string | null
+  external_message_id: string | null
+  created_at: string
+  sent_at: string | null
+}

@@ -36,6 +36,7 @@ from .budget import (
     reserve_tree,
     settle_tree,
 )
+from .channels import ChannelService
 from .config import Config
 from .db import Database
 from .events import append_event
@@ -95,6 +96,7 @@ class Runtime:
         router: ProviderRouter,
         topics: TopicService | None = None,
         automations: AutomationService | None = None,
+        channels: ChannelService | None = None,
         github_transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.db = db
@@ -103,8 +105,10 @@ class Runtime:
         self.router = router
         self.topics = topics or TopicService(db)
         self.automations = automations or AutomationService(db)
+        self.channels = channels or ChannelService(db, retry_base_s=config.outbox_retry_base_s)
         self.github_transport = github_transport
         self._poller_task: asyncio.Task[Any] | None = None
+        self._channels_task: asyncio.Task[Any] | None = None
         self.failpoints: dict[str, int] = {}
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self._stop_evt: asyncio.Event | None = None
@@ -127,6 +131,7 @@ class Runtime:
         self._started = True
         self._loop_task = asyncio.create_task(self._loop(), name="guildhouse-reconciler")
         self._poller_task = asyncio.create_task(self._github_poll_loop(), name="guildhouse-github-poller")
+        self._channels_task = asyncio.create_task(self._channels_loop(), name="guildhouse-channels-outbox")
 
     async def stop(self, drain_s: float | None = None) -> None:
         """Stop the runtime.
@@ -157,6 +162,8 @@ class Runtime:
             tasks.append(self._loop_task)
         if self._poller_task is not None:
             tasks.append(self._poller_task)
+        if self._channels_task is not None:
+            tasks.append(self._channels_task)
         tasks.extend(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -165,6 +172,7 @@ class Runtime:
         self._tasks.clear()
         self._loop_task = None
         self._poller_task = None
+        self._channels_task = None
         self._release_lock()
 
     def _acquire_lock(self, path: Path) -> None:
@@ -214,6 +222,22 @@ class Runtime:
         if count > 0:
             self.failpoints[name] = count - 1
             raise SimulatedCrash(name)
+
+    # ------------------------------------------------------ channel outbox
+    async def _channels_loop(self) -> None:
+        assert self._stop_evt is not None
+        while not self._stop_evt.is_set():
+            try:
+                if not self._draining:
+                    await self.channels.process_outbox()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pragma: no cover - outbox worker must never die
+                log.exception("channel outbox tick failed")
+            try:
+                await asyncio.wait_for(self._stop_evt.wait(), timeout=0.3)
+            except TimeoutError:
+                pass
 
     # ------------------------------------------------------ github triggers
     async def _github_poll_loop(self) -> None:
@@ -1369,6 +1393,11 @@ class Runtime:
             msg_status = {"completed": "answered", "partial": "answered", "failed": "failed", "cancelled": "cancelled"}.get(status, "answered")
             src = conn.execute("SELECT * FROM messages WHERE id = ?", (fresh["message_id"],)).fetchone() if fresh["message_id"] else None
             if src is not None:
+                # Channel-origin assignments turn their final answer into an outbox reply (policy permitting).
+                try:
+                    self.channels.on_root_finalized(conn, fresh, dict(src), status, summary)
+                except Exception:  # pragma: no cover - outbound bookkeeping must not break finalisation
+                    log.exception("channel outbox handoff failed for run %s", fresh["id"])
                 conn.execute("UPDATE messages SET status = ?, answered_at = ? WHERE id = ?", (msg_status, now, src["id"]))
                 reply_body = summary or f"[{status}] {reason}" + (f": {error}" if error else "")
                 reply_id = make_id("msg")
