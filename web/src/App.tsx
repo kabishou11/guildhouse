@@ -6,7 +6,9 @@ import {
   GitBranch,
   Inbox,
   LayoutDashboard,
+  ListTodo,
   Lock,
+  Network,
   Search as SearchIcon,
   Users,
 } from 'lucide-react'
@@ -22,10 +24,15 @@ import RunDetail from './pages/RunDetail'
 import Approvals from './pages/Approvals'
 import Ledger from './pages/Ledger'
 import Search from './pages/Search'
+import Team from './pages/Team'
+import Topics from './pages/Topics'
+import TopicDetail from './pages/TopicDetail'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
   { to: '/agents', label: 'Agents', icon: Users },
+  { to: '/team', label: 'Team', icon: Network },
+  { to: '/topics', label: 'Topics', icon: ListTodo },
   { to: '/runs', label: 'Runs', icon: GitBranch },
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
   { to: '/ledger', label: 'Ledger', icon: BookOpen },
@@ -143,6 +150,9 @@ export default function App() {
         <Route path="/" element={<Overview />} />
         <Route path="/agents" element={<Agents />} />
         <Route path="/agents/:name" element={<AgentDetail />} />
+        <Route path="/team" element={<Team />} />
+        <Route path="/topics" element={<Topics />} />
+        <Route path="/topics/:id" element={<TopicDetail />} />
         <Route path="/runs" element={<Runs />} />
         <Route path="/runs/:id" element={<RunDetail />} />
         <Route path="/approvals" element={<Approvals />} />

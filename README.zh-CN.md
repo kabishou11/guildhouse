@@ -23,7 +23,7 @@ Guildhouse 是一个开源的、自托管的 **长期 AI Agent 团队运行时**
 
 **CodexLoom 把一条条 Thread 织成了组织；Guildhouse 给这个组织装上了受治理的运行时。**
 
-[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：12 条不变量](#guild-prove12-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：12 条不变量](#guild-prove12-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse 总览：委派图、实时运行列表与一条等待盖章的敏感文件审批" width="100%">
@@ -129,7 +129,7 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 47 个 pytest 用例覆盖单元逻辑、
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 51 个 pytest 用例覆盖单元逻辑、
 模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。v0.1.0 还做了一轮双人独立代码审查，发现并修复 19 项问题，见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
@@ -147,6 +147,7 @@ $ uv run guild prove
 | **不可信信封（Untrusted envelope）** | 所有工具输出与子报告都包在带 nonce 的 `<untrusted>` 信封里；内容里的闭合标签会被转义，指令形模式会被标记。**只标记、转义，不丢弃**——审代码本来就会引用可疑字符串。 |
 | **产物（Artifacts）** | Agent 用 `write_artifact` 把交付物写进受管存储（SHA-256，按 id 下载），永远不改仓库。 |
 | **回执（Receipts）** | 只追加的哈希链 `audit_log`（SQLite 触发器拒绝 UPDATE/DELETE）；每会话无缺口事件流；按模型调用记账的 usage ledger；`guild audit verify` 从创世条目重算整条链。 |
+| **团队与 Topic** | 汇报线（每人最多一个上级、禁环）与协作组是显式的治理记录。**Topic** 是有完成边界的持久协调记录：唯一负责 Agent、参与者、带版本的 brief（summary / facts / next / limitations）、`waiting_on`、`result_ready`、证据链接与连续的因果活动日志。Agent 通过 `topic_update` 更新（负责 Agent 可改 brief/waiting/result；参与者只能加 note）。详见 [docs/team-and-topics.md](docs/team-and-topics.md)。 |
 
 ### 执行与崩溃语义
 
@@ -275,9 +276,9 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 
 ## 路线图与 v0.1 刻意不做的事
 
-**v0.1 刻意不做**（先把内核做得无聊地可靠）：Schedule / Trigger / Topic、外部渠道（飞书 / Slack / Telegram）、
-工作区写工具或沙箱执行、网络外发工具、多租户鉴权或多节点 worker、向量/语义记忆、Provider 流式输出、
-供 Claude Code 直连的 Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。
+**v0.1 刻意不做**（先把内核做得无聊地可靠）：外部渠道（飞书 / Slack / Telegram）、工作区写工具或沙箱执行、
+网络外发工具、多租户鉴权或多节点 worker、向量/语义记忆、Provider 流式输出、供 Claude Code 直连的
+Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。（Topic、汇报线与协作组已在 v0.2 落地；Schedule 与 Trigger 正在实现。）
 
 **接下来大致按此顺序：**
 1. Provider 流式输出与 token 级时间线；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
@@ -291,6 +292,6 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 - **贡献：** 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`make install && make web` 后跑 `make test`、`make lint`、`uv run guild prove`。
 - **安全：** 漏洞请通过 GitHub Security Advisories 私下报告，见 [SECURITY.md](SECURITY.md)；威胁模型见 [docs/security.md](docs/security.md)。
 - **许可：** [Apache-2.0](LICENSE)。可自托管、内嵌、修改，也可作为托管服务提供。
-- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
+- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>

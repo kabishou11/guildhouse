@@ -54,6 +54,9 @@ export const STATUS_META: Record<string, StatusMeta> = {
   paused: { label: 'Paused', color: '#7b7160', icon: Ban },
   broken: { label: 'Broken', color: '#b1351b', icon: ShieldAlert },
   verified: { label: 'Chain valid', color: '#2b6a4b', icon: Check },
+  waiting: { label: 'Waiting', color: '#a56b14', icon: Clock },
+  resolved: { label: 'Resolved', color: '#2b6a4b', icon: Check },
+  archived: { label: 'Archived', color: '#7b7160', icon: Ban },
 }
 
 export function statusColor(status: string): string {

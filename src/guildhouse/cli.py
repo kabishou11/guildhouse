@@ -22,11 +22,15 @@ from .state import AppState
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Guildhouse — long-lived agents. Bounded delegation. Receipts for everything.")
 agent_app = typer.Typer(no_args_is_help=True, help="Manage long-lived agents and their charters.")
+team_app = typer.Typer(no_args_is_help=True, help="Reporting lines and collaboration groups.")
+topic_app = typer.Typer(no_args_is_help=True, help="Topics: durable cross-agent coordination records.")
 run_app = typer.Typer(no_args_is_help=True, help="Inspect and cancel runs.")
 approvals_app = typer.Typer(no_args_is_help=True, help="Human approval inbox.")
 msg_app = typer.Typer(no_args_is_help=True, help="Durable messages to agents.")
 audit_app = typer.Typer(no_args_is_help=True, help="Hash-chained audit log.")
 app.add_typer(agent_app, name="agent")
+app.add_typer(team_app, name="team")
+app.add_typer(topic_app, name="topic")
 app.add_typer(run_app, name="run")
 app.add_typer(approvals_app, name="approvals")
 app.add_typer(msg_app, name="msg")
@@ -789,6 +793,244 @@ def audit_export(ctx: typer.Context, out: str = typer.Option(None, "--out", help
         console.print(f"Wrote {len(resp.text.splitlines())} entries to {out}")
     else:
         typer.echo(resp.text, nl=False)
+
+
+
+# --------------------------------------------------------------- team & topics
+@team_app.command("ls")
+def team_ls(ctx: typer.Context) -> None:
+    """Show reporting lines and collaboration groups."""
+    data = _call(ctx, "GET", "/api/v1/team")
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    relations = data["relations"]
+    rel_table = Table(title="Reporting lines")
+    rel_table.add_column("id", style="dim")
+    rel_table.add_column("manager", style="bold")
+    rel_table.add_column("reports to them")
+    if relations:
+        for r in relations:
+            rel_table.add_row(r["id"], r["parent_name"], r["child_name"])
+    else:
+        rel_table.add_row("—", "(none)", "—")
+    console.print(rel_table)
+    groups = data["groups"]
+    grp_table = Table(title="Collaboration groups")
+    grp_table.add_column("id", style="dim")
+    grp_table.add_column("name", style="bold")
+    grp_table.add_column("purpose")
+    grp_table.add_column("members")
+    for g in groups:
+        grp_table.add_row(g["id"], g["name"], g["purpose"][:60], ", ".join(m["name"] for m in g["members"]) or "—")
+    if not groups:
+        grp_table.add_row("—", "(none)", "—", "—")
+    console.print(grp_table)
+
+
+@team_app.command("relate")
+def team_relate(ctx: typer.Context, parent: str = typer.Argument(...), child: str = typer.Argument(...)) -> None:
+    """Add a reporting line: CHILD reports to PARENT (one manager per agent, no cycles)."""
+    data = _call(ctx, "POST", "/api/v1/team/relations", json={"parent": parent, "child": child})
+    if ctx.obj.json_out:
+        _emit_json(data)
+    else:
+        console.print(f"[green]{child}[/green] now reports to [bold]{parent}[/bold]." if data.get("created") else "That reporting line already exists.")
+
+
+@team_app.command("unrelate")
+def team_unrelate(ctx: typer.Context, relation_id: str = typer.Argument(...)) -> None:
+    """Remove a reporting line by id."""
+    data = _call(ctx, "DELETE", f"/api/v1/team/relations/{relation_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Removed reporting line {data['removed']}.")
+
+
+@team_app.command("group-new")
+def team_group_new(ctx: typer.Context, name: str = typer.Argument(...), purpose: str = typer.Option("", "--purpose")) -> None:
+    """Create a collaboration group."""
+    data = _call(ctx, "POST", "/api/v1/team/groups", json={"name": name, "purpose": purpose})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"[green]Created group[/green] [bold]{data['name']}[/bold] ({data['id']}).")
+
+
+@team_app.command("group-del")
+def team_group_del(ctx: typer.Context, group_id: str = typer.Argument(...)) -> None:
+    """Delete a collaboration group."""
+    data = _call(ctx, "DELETE", f"/api/v1/team/groups/{group_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Deleted group {data['removed']}.")
+
+
+@team_app.command("group-add")
+def team_group_add(ctx: typer.Context, group_id: str = typer.Argument(...), agent: str = typer.Argument(...), responsibility: str = typer.Option("", "--responsibility")) -> None:
+    """Add (or update) a member of a collaboration group."""
+    data = _call(ctx, "POST", f"/api/v1/team/groups/{group_id}/members", json={"agent": agent, "responsibility": responsibility})
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Group members: {', '.join(m['name'] for m in data['members']) or '—'}")
+
+
+@team_app.command("group-rm")
+def team_group_rm(ctx: typer.Context, group_id: str = typer.Argument(...), agent: str = typer.Argument(...)) -> None:
+    """Remove a member from a collaboration group."""
+    data = _call(ctx, "DELETE", f"/api/v1/team/groups/{group_id}/members/{agent}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Group members: {', '.join(m['name'] for m in data['members']) or '—'}")
+
+
+def _print_topic(t: dict) -> None:
+    b = t["brief"]
+    console.print(
+        Panel(
+            "\n".join(
+                [
+                    f"[bold]{t['title']}[/bold]  [{_status_style('completed') if t['status'] == 'resolved' else _status_style('running') if t['status'] == 'active' else _status_style('partial')}]{t['status']}[/]  brief v{b['version']}",
+                    f"[dim]{t['id']}[/dim] · responsible [bold]{t['responsible_name']}[/bold]",
+                    "",
+                    f"[bold]Purpose[/bold]     {t['purpose']}",
+                    f"[bold]Completion[/bold]  {t['completion_boundary']}",
+                    (f"[bold]Waiting on[/bold]  {t['waiting_on']}" if t.get("waiting_on") else ""),
+                    (f"[bold]Summary[/bold]     {b['summary']}" if b.get("summary") else ""),
+                    (f"[bold]Facts[/bold]       {b['facts']}" if b.get("facts") else ""),
+                    (f"[bold]Next[/bold]        {b['next']}" if b.get("next") else ""),
+                    (f"[bold]Limitations[/bold] {b['limitations']}" if b.get("limitations") else ""),
+                ]
+            ).strip(),
+            title="topic",
+            border_style="green" if t["status"] in ("active", "resolved") else "yellow",
+        )
+    )
+    if t.get("participants"):
+        for p in t["participants"]:
+            console.print(f"  participant: [bold]{p['name']}[/bold] — {p['responsibility'] or '(no responsibility recorded)'}")
+    if t.get("links"):
+        for lk in t["links"]:
+            console.print(f"  link #{lk['id']}: {lk['kind']} {lk['ref']} {('(' + lk['label'] + ')') if lk.get('label') else ''}")
+
+
+@topic_app.command("ls")
+def topic_ls(ctx: typer.Context, status: str = typer.Option(None, "--status", help="active | waiting | resolved | archived")) -> None:
+    """List topics."""
+    data = _call(ctx, "GET", "/api/v1/topics", params={"status": status})
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Topics")
+    table.add_column("id", style="dim")
+    table.add_column("title", style="bold")
+    table.add_column("status")
+    table.add_column("responsible")
+    table.add_column("brief", justify="right")
+    table.add_column("waiting on")
+    for t in data["topics"]:
+        st = t["status"]
+        style = {"active": "green", "waiting": "yellow", "resolved": "cyan", "archived": "dim"}.get(st, "white")
+        table.add_row(t["id"], t["title"][:48], f"[{style}]{st}[/{style}]", t["responsible_name"], f"v{t['brief_version']}", (t.get("waiting_on") or "—")[:30])
+    console.print(table)
+    if not data["topics"]:
+        console.print("[dim]No topics yet. Create one with `guild topic new`.[/dim]")
+
+
+@topic_app.command("show")
+def topic_show(ctx: typer.Context, topic_id: str = typer.Argument(...)) -> None:
+    """Show a topic's brief, participants, links and activity."""
+    t = _call(ctx, "GET", f"/api/v1/topics/{topic_id}")
+    if ctx.obj.json_out:
+        _emit_json(t)
+        return
+    _print_topic(t)
+    table = Table(title="Activity")
+    table.add_column("seq", justify="right")
+    table.add_column("actor")
+    table.add_column("type", style="bold")
+    table.add_column("detail")
+    for a in t["activity"][-12:]:
+        table.add_row(str(a["seq"]), a["actor"], a["type"], str(a["payload"])[:90])
+    console.print(table)
+
+
+@topic_app.command("new")
+def topic_new(
+    ctx: typer.Context,
+    title: str = typer.Argument(...),
+    responsible: str = typer.Option(..., "--responsible"),
+    purpose: str = typer.Option(..., "--purpose"),
+    completion: str = typer.Option(..., "--completion"),
+    summary: str = typer.Option("", "--summary"),
+    facts: str = typer.Option("", "--facts"),
+    next_step: str = typer.Option("", "--next"),
+    limitations: str = typer.Option("", "--limitations"),
+    participant: list[str] | None = typer.Option(None, "--participant", help="NAME or NAME::responsibility (repeatable)"),  # noqa: B008
+) -> None:
+    """Create a topic with a responsible agent, optional participants and an initial brief."""
+    participants = []
+    for raw in participant or []:
+        name, _, resp = raw.partition("::")
+        participants.append({"agent": name.strip(), "responsibility": resp.strip()})
+    payload = {
+        "title": title,
+        "purpose": purpose,
+        "completion_boundary": completion,
+        "responsible": responsible,
+        "participants": participants,
+        "brief": {"summary": summary, "facts": facts, "next": next_step, "limitations": limitations},
+    }
+    t = _call(ctx, "POST", "/api/v1/topics", json=payload)
+    if ctx.obj.json_out:
+        _emit_json(t)
+        return
+    console.print(f"[green]Created topic[/green] [bold]{t['id']}[/bold] ({t['status']}, brief v{t['brief']['version']}).")
+
+
+@topic_app.command("brief")
+def topic_brief(
+    ctx: typer.Context,
+    topic_id: str = typer.Argument(...),
+    summary: str = typer.Option(None, "--summary"),
+    facts: str = typer.Option(None, "--facts"),
+    next_step: str = typer.Option(None, "--next"),
+    limitations: str = typer.Option(None, "--limitations"),
+    if_version: int = typer.Option(None, "--if-version"),
+) -> None:
+    """Update the versioned brief (owner or responsible agent), optionally with an optimistic version check."""
+    payload = {k: v for k, v in (("summary", summary), ("facts", facts), ("next", next_step), ("limitations", limitations)) if v is not None}
+    if not payload:
+        console.print("[red]Provide at least one of --summary/--facts/--next/--limitations.[/red]")
+        raise typer.Exit(1)
+    if if_version is not None:
+        payload["if_version"] = if_version
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/brief", json=payload)
+    _emit_json(t) if ctx.obj.json_out else console.print(f"Brief updated to [bold]v{t['brief']['version']}[/bold].")
+
+
+@topic_app.command("waiting")
+def topic_waiting(ctx: typer.Context, topic_id: str = typer.Argument(...), waiting_on: str = typer.Argument("")) -> None:
+    """Set or clear what the topic is waiting on (empty text clears it)."""
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/waiting", json={"waiting_on": waiting_on})
+    _emit_json(t) if ctx.obj.json_out else console.print(f"Topic {t['id']} is now [bold]{t['status']}[/bold]" + (f": waiting on {t['waiting_on']}" if t.get("waiting_on") else "."))
+
+
+@topic_app.command("result")
+def topic_result(ctx: typer.Context, topic_id: str = typer.Argument(...), note: str = typer.Option("", "--note")) -> None:
+    """Mark the current brief version as the result ready for the owner (resolves the topic)."""
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/result", json={"note": note})
+    _emit_json(t) if ctx.obj.json_out else console.print(f"[green]Result ready[/green] at brief v{t['result_ready_version']}.")
+
+
+@topic_app.command("archive")
+def topic_archive(ctx: typer.Context, topic_id: str = typer.Argument(...)) -> None:
+    """Archive a topic."""
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/archive")
+    _emit_json(t) if ctx.obj.json_out else console.print(f"Archived {t['id']}.")
+
+
+@topic_app.command("reopen")
+def topic_reopen(ctx: typer.Context, topic_id: str = typer.Argument(...)) -> None:
+    """Reopen an archived or resolved topic."""
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/reopen")
+    _emit_json(t) if ctx.obj.json_out else console.print(f"Reopened {t['id']} (status {t['status']}, brief v{t['brief']['version']}).")
+
+
+@topic_app.command("link")
+def topic_link(ctx: typer.Context, topic_id: str = typer.Argument(...), kind: str = typer.Option(..., "--kind"), ref: str = typer.Option(..., "--ref"), label: str = typer.Option("", "--label")) -> None:
+    """Attach a link (artifact | run | url | pr | doc | message | other) to a topic."""
+    t = _call(ctx, "POST", f"/api/v1/topics/{topic_id}/links", json={"kind": kind, "ref": ref, "label": label})
+    _emit_json(t) if ctx.obj.json_out else console.print(f"Linked {kind} {ref} to {t['id']}.")
 
 
 def main() -> None:

@@ -56,7 +56,7 @@ from .policy import (
 )
 from .prompts import build_child_user_message, build_system_prompt
 from .providers import ProviderError, ProviderRouter
-from .service import Service, _charter_dict, evidence_add, fts_add
+from .service import BadRequest, Conflict, NotFound, Service, _charter_dict, evidence_add, fts_add
 from .tools import (
     ARTIFACT_MIME_TYPES,
     MAX_ARTIFACT_BYTES,
@@ -68,6 +68,7 @@ from .tools import (
     validate_artifact_name,
     validate_tool_args,
 )
+from .topics import TopicPolicyError, TopicService
 from .untrusted import wrap_untrusted
 from .util import canonical_json, jdump, jload, make_id, now_iso, sha256_hex, truncate
 
@@ -83,11 +84,12 @@ def _empty_checkpoint() -> dict[str, Any]:
 
 
 class Runtime:
-    def __init__(self, db: Database, config: Config, service: Service, router: ProviderRouter):
+    def __init__(self, db: Database, config: Config, service: Service, router: ProviderRouter, topics: TopicService | None = None):
         self.db = db
         self.config = config
         self.service = service
         self.router = router
+        self.topics = topics or TopicService(db)
         self.failpoints: dict[str, int] = {}
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self._stop_evt: asyncio.Event | None = None
@@ -769,6 +771,8 @@ class Runtime:
                         awaiting_children = True
                 elif name == "send_message":
                     self._process_send_message(wc, ctx, item)
+                elif name == "topic_update":
+                    self._process_topic_update(wc, ctx, item)
                 else:
                     state = self._process_regular_tool(wc, ctx, item, fx)
                     if state == "awaiting_approval":
@@ -980,6 +984,34 @@ class Runtime:
         append_event(conn, run["session_id"], "message.sent", {"run_id": run["id"], "message_id": msg_id, "to": parsed.to, "subject": parsed.subject or "", "preview": truncate(parsed.body, 200)}, run_id=run["id"])
         append_audit(conn, f"agent:{ctx['agent']['name']}", "message.created", "message", msg_id, {"to": parsed.to, "from_agent": ctx["agent"]["name"]}, session_id=run["session_id"])
         item["result"] = {"ok": True, "is_error": False, "content": jdump({"message_id": msg_id, "to": parsed.to, "status": "queued"}), "flags": []}
+        return "resolved"
+
+    def _process_topic_update(self, conn: Any, ctx: dict[str, Any], item: dict[str, Any]) -> str:
+        run = ctx["run"]
+        if "topic_update" not in ctx["run_tools"]:
+            return self._set_error(conn, ctx, item, "policy_denied", "tool 'topic_update' is not in this run's charter tools", policy=True)
+        try:
+            parsed = validate_tool_args("topic_update", item.get("args") or {})
+        except PolicyError as exc:
+            return self._set_error(conn, ctx, item, "invalid_arguments", str(exc))
+        payload = parsed.model_dump(exclude_none=True)
+        topic_id = str(payload.pop("topic_id"))
+        try:
+            result = self.topics.agent_update(topic_id, ctx["agent"]["name"], payload)
+        except TopicPolicyError as exc:
+            return self._set_error(conn, ctx, item, "policy_denied", str(exc), policy=True)
+        except Conflict as exc:
+            return self._set_error(conn, ctx, item, "topic_conflict", str(exc))
+        except (BadRequest, NotFound) as exc:
+            return self._set_error(conn, ctx, item, "topic_error", str(exc))
+        append_event(
+            conn,
+            run["session_id"],
+            "topic.updated",
+            {"run_id": run["id"], "agent": ctx["agent"]["name"], **result},
+            run_id=run["id"],
+        )
+        item["result"] = {"ok": True, "is_error": False, "content": jdump(result), "flags": []}
         return "resolved"
 
     def _root_run_id(self, conn: Any, run: dict[str, Any]) -> str:

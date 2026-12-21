@@ -23,7 +23,7 @@ ledger. Every action lands in a hash-chained audit log.
 
 **CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
 
-[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
@@ -133,7 +133,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (47 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. A v0.1.0 review pass (two independent reviewers) found and fixed 19 issues — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (51 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. A v0.1.0 review pass (two independent reviewers) found and fixed 19 issues — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -150,6 +150,7 @@ The pytest suite (47 tests) adds unit, adapter, fault-injection, live-server SSE
 | **Untrusted envelope** | Every tool result and child report is wrapped in a nonce-tagged `<untrusted>` envelope; tags inside content are escaped and instruction-like patterns are flagged. Matches are **flagged and escaped, never dropped** — a code review legitimately quotes suspicious strings. |
 | **Artifacts** | Agents publish deliverables with `write_artifact` into the managed store (SHA-256, served by id). They never edit the workspace. |
 | **Receipts** | Append-only, hash-chained `audit_log` (SQLite triggers reject UPDATE/DELETE), gap-free per-session event stream, usage ledger per model call, and a `guild audit verify` that recomputes the chain from genesis. |
+| **Team & Topics** | Reporting lines (one manager per agent, no cycles) and collaboration groups are explicit governance records. **Topics** are durable coordination records with one responsible agent, participants, a versioned brief (`summary`, `facts`, `next`, `limitations`), `waiting_on`, `result_ready`, evidence links and a contiguous causal activity log. Agents update them through `topic_update` (responsible: brief/waiting/result; participant: note). See [docs/team-and-topics.md](docs/team-and-topics.md). |
 
 ### Execution & crash semantics
 
@@ -282,10 +283,11 @@ deliberately not an MCP tool** — a model must not be able to approve its own s
 
 ## Roadmap & not in v0.1
 
-**Deliberately not in v0.1** (so the core could be made boringly reliable first): Schedules, Triggers, Topics, external
-channels (Feishu / Slack / Telegram), workspace write tools or sandboxed execution, network egress tools, multi-tenant
-auth or multi-node workers, vector/semantic memory, provider-side streaming, an Anthropic `/v1/messages` ingress
-gateway for pointing Claude Code at Guildhouse, importing Codex/Claude thread history, and a PyPI release.
+**Deliberately not in v0.1** (so the core could be made boringly reliable first): external channels (Feishu / Slack /
+Telegram), workspace write tools or sandboxed execution, network egress tools, multi-tenant auth or multi-node workers,
+vector/semantic memory, provider-side streaming, an Anthropic `/v1/messages` ingress gateway for pointing Claude Code
+at Guildhouse, importing Codex/Claude thread history, and a PyPI release. (Topics, reporting lines and collaboration
+groups landed in v0.2; schedules and triggers are in progress.)
 
 **Next, roughly in order:**
 1. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
@@ -299,6 +301,6 @@ gateway for pointing Claude Code at Guildhouse, importing Codex/Claude thread hi
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
 - **License:** [Apache-2.0](LICENSE). You can self-host it, embed it, modify it, and offer it as a service.
-- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
+- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

@@ -333,3 +333,116 @@ export interface ConfigInfo {
   providers: { name: string; type: string; base_url: string; key_present: boolean; models: string[]; api_key_env?: string }[]
   max_concurrent_runs: number
 }
+
+// ------------------------------------------------------------------ team
+export interface OrgRelation {
+  id: string
+  parent_agent_id: string
+  parent_name: string
+  parent_title: string
+  child_agent_id: string
+  child_name: string
+  child_title: string
+  created_at: string
+}
+
+export interface TeamGroupMember {
+  agent_id: string
+  name: string
+  title: string
+  responsibility: string
+  added_at: string
+}
+
+export interface TeamGroup {
+  id: string
+  name: string
+  purpose: string
+  created_at: string
+  updated_at: string
+  members: TeamGroupMember[]
+}
+
+export interface TeamData {
+  org: OrgGraph
+  relations: OrgRelation[]
+  groups: TeamGroup[]
+}
+
+// ---------------------------------------------------------------- topics
+export type TopicStatus = 'active' | 'waiting' | 'resolved' | 'archived'
+
+export interface TopicBrief {
+  summary: string
+  facts: string
+  next: string
+  limitations: string
+  version: number
+  updated_by: string | null
+}
+
+export interface TopicActivity {
+  seq: number
+  actor: string
+  type: string
+  payload: Record<string, any>
+  ts: string
+}
+
+export interface TopicLink {
+  id: number
+  kind: string
+  ref: string
+  label: string
+  created_at: string
+}
+
+export interface TopicParticipant {
+  agent_id: string
+  name: string
+  title: string
+  responsibility: string
+  added_at: string
+}
+
+export interface TopicSummary {
+  id: string
+  title: string
+  status: TopicStatus
+  responsible_agent_id: string
+  responsible_name: string
+  responsible_title: string
+  purpose: string
+  completion_boundary: string
+  brief_version: number
+  brief_summary: string
+  waiting_on: string
+  result_ready_version: number | null
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+  participant_count: number
+  activity_count: number
+}
+
+export interface TopicDetail {
+  id: string
+  title: string
+  purpose: string
+  completion_boundary: string
+  responsible_agent_id: string
+  responsible_name: string
+  responsible_title: string
+  status: TopicStatus
+  brief: TopicBrief
+  waiting_on: string
+  result_ready_version: number | null
+  created_by: string
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+  participants: TopicParticipant[]
+  links: TopicLink[]
+  activity: TopicActivity[]
+  added_link_id?: number
+}

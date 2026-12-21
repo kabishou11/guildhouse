@@ -4,6 +4,13 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Added — v0.2 organisation layer (PR: team & topics)
+
+- Reporting lines (`org_relations`: one manager per agent, no cycles) and collaboration groups with responsibilities; audited; Team page with org chart, delegation map and inline editing; `guild team …` CLI.
+- Topics: durable coordination records with responsible agent, participants, versioned brief (optimistic `if_version`), `waiting_on`, `result_ready`, archive/reopen, links, contiguous causal activity log, FTS indexing; REST API, CLI, `/topics` and `/topics/:id` UI pages.
+- `topic_update` agent tool with engine-enforced permissions (responsible vs participant vs non-member) and optimistic-version conflict errors.
+- Schema v2 migration (`migrations/v2.sql`) with automatic upgrade from v1 and a v1 fixture test.
+
 ### Fixed — v0.1.0 code-review hardening (see docs/CODE_REVIEW.md)
 
 - Delegated child reports now redact evidence excerpts for sensitive paths and redact injection-flag excerpts from

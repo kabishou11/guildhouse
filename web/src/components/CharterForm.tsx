@@ -27,6 +27,7 @@ export const BASE_TOOL_OPTIONS: { name: string; label: string; hint: string }[] 
   { name: 'read_file', label: 'read_file', hint: 'Read text with line numbers (sensitive paths need approval)' },
   { name: 'search_text', label: 'search_text', hint: 'Search text in scope; sensitive files are skipped' },
   { name: 'write_artifact', label: 'write_artifact', hint: 'Publish deliverables to the artifact store (never edits the repo)' },
+  { name: 'topic_update', label: 'topic_update', hint: 'Update Topics you belong to (responsible: brief/waiting/result; participant: note)' },
 ]
 
 export const MODEL_SUGGESTIONS = [
