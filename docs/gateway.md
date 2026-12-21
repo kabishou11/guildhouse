@@ -2,13 +2,14 @@
 
 Guildhouse is a **gateway layer** for harness-independent subagents. Agents live in Guildhouse as durable
 identities with versioned charters, inboxes, budgets, approvals and audit receipts — not inside a caller's
-harness (Claude Code, Codex, Cursor, a script, another agent). Any Anthropic-Messages-compatible client can call
-one as if it were a model:
+harness (Claude Code, Codex, Cursor, a script, another agent). Any Anthropic-Messages-compatible **or**
+OpenAI-Chat-Completions-compatible client can call one as if it were a model:
 
 ```text
-POST /v1/messages   model = "agent:<name>"   → durable message + root run → assistant message
-GET  /v1/models                              → the agents, as an Anthropic model catalogue
-GET  /v1/gateway/runs/{run_id}               → structured status / result for polling
+POST /v1/messages          model = "agent:<name>"   → durable message + root run → Anthropic message
+POST /v1/chat/completions model = "agent:<name>"   → the same, in OpenAI chat.completion shape
+GET  /v1/models                                    → the agents (Anthropic + OpenAI model shapes)
+GET  /v1/gateway/runs/{run_id}                     → structured status / result for polling
 ```
 
 The request goes through the exact same path as `POST /api/v1/agents/{ref}/assign`: charter validation, tree
@@ -60,6 +61,45 @@ scoped to `(agent, thread_id)` and stored in the `gateway_threads` table (schema
   than corrupting the request.
 - Memory is **not** shared across agents or threads, is not embedded/searched semantically, and is not a
   substitute for Topics: it is a bounded transcript meant to keep a gateway conversation coherent.
+
+## OpenAI Chat Completions (`POST /v1/chat/completions`)
+
+The same gateway call is also exposed in the OpenAI wire format for harnesses and SDKs that speak Chat
+Completions (`OpenAI(base_url="http://127.0.0.1:8787/v1", api_key=TOKEN)`):
+
+| OpenAI field | What Guildhouse does |
+|---|---|
+| `model` | Required. `agent:<name>` — identical routing to `/v1/messages`. |
+| `messages` | `system` / `developer` turns are **ignored** (charter is the system prompt). `user` and `assistant` text is flattened; assistant `tool_calls` become `[tool_use name] args` lines; `tool` turns become `[tool_result] …` lines; `image_url` / audio parts are rejected. Content-part lists accept `text` / `input_text` / `output_text`. |
+| `stream` | `true` returns OpenAI `chat.completion.chunk` SSE (`data: {...}` lines, terminated by `data: [DONE]`); a `: ping` comment is sent every 10 s while waiting. |
+| `user` | Used as the default `caller` label when `metadata.guildhouse.caller` / `X-Guildhouse-Caller` is absent. |
+| `metadata.guildhouse.*` | Same options as above: `thread_id`, `caller`, `budget_usd`, `wait_seconds`. |
+| `tools`, `tool_choice`, `temperature`, `max_tokens`, `response_format`, … | Ignored; the charter's budget and read-only tools govern. |
+
+Success response:
+
+```json
+{
+  "id": "chatcmpl-…",
+  "object": "chat.completion",
+  "created": 1766300000,
+  "model": "agent:scout",
+  "choices": [{"index": 0, "message": {"role": "assistant", "content": "…"}, "finish_reason": "stop"}],
+  "usage": {"prompt_tokens": 412, "completion_tokens": 87, "total_tokens": 499}
+}
+```
+
+`finish_reason` is `stop` for completed runs and `length` for partial runs with a summary. `prompt_tokens`
+includes cached input tokens (matching OpenAI's convention). Errors use the OpenAI envelope
+`{"error": {"message": "...", "type": "...", "param": null, "code": "..."}}` with the same HTTP statuses as the
+table below; waiting-approval and timeout errors also carry `run_id`, `session_id` and `pending_approvals` inside
+the error object, and `X-Guildhouse-Run-Id` headers. While an OpenAI stream waits for a human approval, it stays
+open until the wait deadline (pings as comments) and then ends with one `data: {"error": …}` line and
+`data: [DONE]`.
+
+`GET /v1/models` returns a combined shape usable by both SDKs: `object: "list"` plus Anthropic-style
+`first_id` / `last_id` / `has_more`, and each entry carries `type: "model"` (Anthropic) as well as
+`object: "model"`, `created` (unix) and `owned_by: "guildhouse"` (OpenAI).
 
 ## Response
 
@@ -206,8 +246,23 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-Coding harnesses that accept `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) can point at
-`http://127.0.0.1:8787` and use `agent:<name>` as the model. Be aware that the harness's own system prompt and
+OpenAI Python SDK:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key=TOKEN)
+reply = client.chat.completions.create(
+    model="agent:scout",
+    messages=[{"role": "user", "content": "Summarise src/queue.py and cite line numbers."}],
+    extra_body={"metadata": {"guildhouse": {"thread_id": "release-42", "wait_seconds": 60}}},
+)
+print(reply.choices[0].message.content)
+```
+
+Coding harnesses that accept `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`), or
+`OPENAI_BASE_URL` / `OPENAI_API_BASE` + `OPENAI_API_KEY` (`http://127.0.0.1:8787/v1`), can point at Guildhouse
+and use `agent:<name>` as the model. Be aware that the harness's own system prompt and
 tool definitions are ignored by design: the subagent answers in text under its charter and never runs the
 harness's tools. For tool-aware delegation from Claude Code / Codex / Cursor, use the [MCP server](mcp.md)
 instead.
