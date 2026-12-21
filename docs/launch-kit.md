@@ -125,13 +125,21 @@ features**: governed delegation, hard budgets, approvals, crash-safe receipts �
 
 ## 7. GitHub-native promotion (what we can do from `gh`)
 
-- [x] Landing page served by GitHub Pages from `/docs/index.html` at https://www.kabishou.com/guildhouse/ (the account's Pages custom domain); repo **Homepage** set.
-- [x] GitHub **Discussions** enabled with a launch / feedback thread.
-- [x] Repo description + topics updated for v0.2 (charters, topics, schedules, channels, MITNC).
-- [ ] PR to [`manuelpaulo/awesome-mitnc`](https://github.com/manuelpaulo/awesome-mitnc): add a `confirmed`
-      adopter row in the full index (`| [kabishou11/guildhouse](…) | — | confirmed | Python | … |`).
-- [ ] PR to an awesome-list where Guildhouse fits (MCP servers / AI agents), following that list's exact format.
-- [ ] 2–3 value-first comments in genuinely matching GitHub issues (see below).
+Done on 2026-12-21 (all links public):
+
+- [x] Landing page served by GitHub Pages from `/docs/index.html` at https://www.kabishou.com/guildhouse/ (the account's Pages custom domain; `kabishou11.github.io/guildhouse/` 301s there). Repo **Homepage** set, canonical/OG/Twitter/JSON-LD metadata added.
+- [x] GitHub **Discussions** enabled; launch + feedback thread: https://github.com/kabishou11/guildhouse/discussions/9
+- [x] Repo description + topics updated for v0.2 (charters, topics, schedules, triggers, Slack/Feishu, MITNC, …).
+- [x] [`manuelpaulo/awesome-mitnc` PR #6](https://github.com/manuelpaulo/awesome-mitnc/pull/6): `confirmed` adopter row in the full index (LICENSE + PEP 639 metadata as evidence).
+- [x] [`yzfly/Awesome-MCP-ZH` PR #1826](https://github.com/yzfly/Awesome-MCP-ZH/pull/1826): Guildhouse MCP stdio server under “其他实用工具与集成” (install, tools, docs, license in the row).
+- [x] [`slavakurilyak/awesome-ai-agents` issue #1472](https://github.com/slavakurilyak/awesome-ai-agents/issues/1472): project submission using the official issue form fields, with the required AI disclosure, suggested category *Development Frameworks*.
+- [x] [`mitnc-pulse`](https://mitncpulse.dev/) already indexed `kabishou11/guildhouse` after scanning commit `4d39f19` (Apache-2.0 → MITNC, 2026-12-21) — no separate issue needed.
+
+Left for the owner (needs personal accounts / credentials):
+
+- [ ] Post the launch copy below (HN first, then Reddit, X, LinkedIn, Dev.to, Chinese communities).
+- [ ] Submit to https://mcpservers.org/submit (needs a contact email) and to `punkpeye/awesome-mcp-servers` (requires a Glama listing backlink first).
+- [ ] Optional: add value-first comments in matching GitHub issues (template below); `manuelpaulo/awesome-mitnc` and the other open PRs/issues above will be reviewed by their maintainers.
 
 ### GitHub issue outreach — where and how
 
