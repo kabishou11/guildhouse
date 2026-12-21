@@ -49,6 +49,8 @@ from .policy import (
     BASE_TOOLS,
     PolicyError,
     approval_requirement,
+    is_sensitive_path,
+    normalize_rel_path,
     scope_is_subset,
     validate_brief,
 )
@@ -93,6 +95,7 @@ class Runtime:
         self._loop_task: asyncio.Task[Any] | None = None
         self._lock_fh: Any = None
         self._started = False
+        self._draining = False
 
     # ----------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -100,15 +103,32 @@ class Runtime:
             return
         self.config.data_dir.mkdir(parents=True, exist_ok=True)
         self._acquire_lock(self.config.lock_path)
+        self._draining = False
         self._stop_evt = asyncio.Event()
         self._wake_evt = asyncio.Event()
         self._recover_stale_runs()
         self._started = True
         self._loop_task = asyncio.create_task(self._loop(), name="guildhouse-reconciler")
 
-    async def stop(self) -> None:
+    async def stop(self, drain_s: float | None = None) -> None:
+        """Stop the runtime.
+
+        ``drain_s`` (default: ``config.drain_s``) lets active executors finish their
+        current step so a normal shutdown does not turn an in-flight model call into
+        an ``outcome_unknown`` crash. No new work is started while draining. When
+        the grace period expires, remaining tasks are cancelled and left for crash
+        recovery on the next start (reservations charged conservatively).
+        """
         if not self._started:
             return
+        self._draining = True
+        if self._wake_evt is not None:
+            self._wake_evt.set()
+        wait_s = float(self.config.drain_s if drain_s is None else drain_s)
+        if wait_s > 0 and self._tasks:
+            deadline = asyncio.get_running_loop().time() + wait_s
+            while self._tasks and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.05)
         self._started = False
         if self._stop_evt is not None:
             self._stop_evt.set()
@@ -197,6 +217,8 @@ class Runtime:
 
     def reconcile(self) -> None:
         """Joins, message dispatch, and starting eligible runs. Idempotent."""
+        if self._draining:
+            return
         rows = self.db.fetchall("SELECT id FROM runs WHERE status = 'waiting_children' ORDER BY created_at ASC")
         for r in rows:
             self._reconcile_join(r["id"])
@@ -223,6 +245,10 @@ class Runtime:
                 break
             rid = r["id"]
             if rid in self._tasks:
+                continue
+            agent_row = self.db.fetchone("SELECT status FROM agents WHERE id = ?", (r["agent_id"],))
+            if agent_row is None or agent_row["status"] != "active":
+                # A paused agent accepts no new work — queued root and child runs wait.
                 continue
             if r["kind"] == "root":
                 if r["agent_id"] in scheduled_root_agents:
@@ -306,23 +332,36 @@ class Runtime:
             cp = self._load_checkpoint(parent)
             pending = cp.get("pending") or []
             changed = False
+            needs_executor = False
             fx: dict[str, list[Any]] = {"flags": []}
             still_waiting = False
             for item in pending:
                 if item.get("result") is not None:
                     continue
-                if item.get("name") == "delegate" and item.get("child_run_id"):
-                    if self._resolve_delegate_item(conn, parent, item, fx):
-                        changed = True
+                if item.get("name") == "delegate":
+                    if item.get("child_run_id"):
+                        if self._resolve_delegate_item(conn, parent, item, fx):
+                            changed = True
+                        else:
+                            still_waiting = True
                     else:
-                        still_waiting = True
+                        # A delegate item without a child row (legacy/partial state): only an
+                        # executor can materialise it, so hand the run back once siblings settle.
+                        needs_executor = True
                 else:
                     still_waiting = True
             self._apply_flag_fx(conn, parent, fx)
+            now = now_iso()
+            unresolved = [it for it in pending if it.get("result") is None]
+            if needs_executor and not still_waiting:
+                conn.execute(
+                    "UPDATE runs SET checkpoint = ?, status = 'queued', updated_at = ? WHERE id = ? AND status = 'waiting_children'",
+                    (jdump(cp), now, parent_id),
+                )
+                append_event(conn, parent["session_id"], "run.status", {"run_id": parent_id, "status": "queued", "reason": "pending_delegations"}, run_id=parent_id)
+                return True
             if not changed:
                 return False
-            unresolved = [it for it in pending if it.get("result") is None]
-            now = now_iso()
             if not unresolved and not still_waiting:
                 msgs = cp.setdefault("messages", [])
                 for item in pending:
@@ -862,6 +901,16 @@ class Runtime:
         for ev in result.evidence:
             evidence_add(conn, run["id"], session_id, ev)
         wrapped, _nonce, flags = wrap_untrusted(f"tool:{name}", result.content)
+        sensitive_read = False
+        if name == "read_file":
+            try:
+                sensitive_read = is_sensitive_path(normalize_rel_path(str(args_dict.get("path", ""))))
+            except PolicyError:
+                sensitive_read = False
+        if sensitive_read and flags:
+            # Never let an injection excerpt quote a secret value into run flags, which
+            # are propagated to parents and shown in summaries.
+            flags = [{"pattern": f["pattern"], "excerpt": "[redacted: sensitive file content]"} for f in flags]
         append_event(
             conn, session_id, "tool.result",
             {"run_id": run["id"], "tool_call_id": item["id"], "tool": name, "ok": True, "preview": truncate(result.content, 260), "flags": len(flags), "evidence_count": len(result.evidence)},

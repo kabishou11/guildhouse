@@ -44,7 +44,7 @@ host safety (no code execution), and the owner's authority (only humans approve 
 | T1 | Anyone on the machine or LAN reads agents, starts runs, approves | Token required on all routes; loopback bind; non-loopback needs opt-in; no wildcard CORS | `api_auth_and_artifacts`; the token is visible to any process that can read `<data>/token` as the same OS user — host account hygiene is assumed |
 | T2 | Malicious webpage drives localhost API (CSRF / DNS rebinding) | No CORS; foreign `Origin` on unsafe methods → 403; JSON-only bodies; bearer token not in cookies | `api_auth_and_artifacts`; DNS-rebinding pages that issue simple GETs still need the token |
 | T3 | Path traversal / absolute path / symlink escape | `normalize_rel_path` rejects `..`, absolute paths, backslashes, NUL; scope check; reads walk each component with `O_NOFOLLOW`; symlinks skipped in listing/search | `path_jail`, unit tests; a local attacker with write access to the workspace can race file contents, which is out of scope |
-| T4 | Agent reads secrets without a human | Sensitive path predicate requires a durable approval; search never reads sensitive files; denied reads leave no evidence and no content reaches the model | `approval_gate`, unit tests; once approved, file content becomes model context — the prompt says report key names only, but a model can still echo values; that is the owner's decision |
+| T4 | Agent reads secrets without a human, or secrets cross an approval boundary | Sensitive path predicate requires a durable approval; search never reads sensitive files; denied reads leave no evidence and no content reaches the model. Delegated child reports redact evidence excerpts for sensitive paths, and injection-flag excerpts from sensitive reads are redacted before they reach run flags / parents | `approval_gate`, `test_child_report_redacts_sensitive_evidence_and_flags`; once a model itself is approved to read a file, it can still echo values in its own summary/artifact — prompts tell it not to, and the owner should treat outputs accordingly |
 | T5 | Prompt injection via files / child reports | Read-only tools cap impact; nonce-tagged envelopes; envelope/role-tag escaping; scanner flags kept (not dropped); children get fresh contexts; system prompt treats envelopes as data | `untrusted_envelope`; prompt injection is **mitigated, not solved** — a hijacked agent can still produce a misleading report or try to call allowed tools within its scope |
 | T6 | Child escalates privileges | Roles allowlist, depth ≤ 2, tools = intersection, scope subset, shared budget, self-delegation blocked, per-run dispatch and per-parent parallel caps | `scope_depth_inheritance`, unit tests |
 | T7 | Runaway spend | One tree cap enforced by atomic reserve before dispatch; settle to actual; overage sets `stop_flag`; unpriced real models refused; turns/wall/output limits; active time excludes waiting | `budget_hard_stop`; real-provider token estimation is conservative but not exact; if a provider misreports usage, overage stops the tree but cannot undo the charge |
@@ -76,12 +76,24 @@ The design does not pretend to solve prompt injection. It contains the blast rad
 Residual risk: an injected model can still write a biased summary or artifact, or waste budget within its caps. Treat
 artifacts and reports as work product to review, not as ground truth.
 
+## Approval UX and pausing
+
+- Approving or denying is always an explicit button click. The optional note field does not submit on Enter.
+- Pausing an agent prevents queued **root and delegated** runs for that agent from starting; runs already executing
+  finish under their pinned charter. Resuming releases the queue.
+- Over HTTP, the approval decision endpoint validates `decision`/`reason` types; the MCP server exposes no approval tool.
+
 ## Sensitive paths
 
 The predicate is in `src/guildhouse/policy.py` (`is_sensitive_path`). It is deliberately conservative and pattern-based
 on the normalized relative path. If your project keeps secrets elsewhere (e.g. `config/production.toml`), add a pattern
 in a fork or keep those files outside the workspace. In v0.1 the list is not configurable at runtime; treat that as a
 known limitation and do not mount directories with unrelated secrets.
+
+## Platform
+
+Guildhouse v0.1 targets macOS and Linux. The path jail (`dir_fd`, `O_NOFOLLOW`), the single-instance lock (`fcntl`)
+and the private file permissions assume POSIX; Windows is not supported.
 
 ## What is out of scope for v0.1
 

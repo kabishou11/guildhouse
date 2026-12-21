@@ -167,7 +167,7 @@ class MessagingPolicy(BaseModel):
 
 
 class BudgetPolicy(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     max_turns: int = Field(default=12, ge=1, le=50)
     max_cost_usd: float = Field(default=2.0, gt=0, le=1000)
     max_wall_s: int = Field(default=300, ge=5, le=3600)

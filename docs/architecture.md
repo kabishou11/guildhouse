@@ -201,7 +201,8 @@ readers only see committed rows, so no gaps or duplicates are possible.
 `GET /api/v1/sessions/{id}/stream?after_seq=N` (or `Last-Event-ID`) polls the table every 250 ms: it first replays
 everything with `session_seq > cursor`, then tails; idle connections get a `: ping` comment every 15 s. The WebUI
 consumes it with `fetch` streaming (so the bearer header works) and reconnects from the last seen sequence. Events are
-not pruned in v0.1.
+not pruned in v0.1; `GET /api/v1/runs/{id}` returns the newest 2000 events plus `events_truncated`/`events_total`
+when a session is longer, and older events remain reachable via the SSE cursor.
 
 ## Search
 

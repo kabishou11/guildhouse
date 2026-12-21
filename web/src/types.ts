@@ -242,6 +242,8 @@ export interface RunDetail {
   session: SessionInfo
   tree: RunSummary[]
   events: RunEvent[]
+  events_truncated?: boolean
+  events_total?: number
   approvals: Approval[]
   artifacts: ArtifactMeta[]
   evidence: Evidence[]
@@ -306,6 +308,7 @@ export interface Totals {
   pending_approvals: number
   sessions: number
   spend_usd: number
+  spend_today_usd: number
 }
 
 export interface OverviewData {
@@ -313,7 +316,6 @@ export interface OverviewData {
   recent_runs: RunSummary[]
   pending_approvals: Approval[]
   org: OrgGraph
-  usage_today: UsageRow[]
 }
 
 export interface UsageSummary {

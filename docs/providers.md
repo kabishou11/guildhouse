@@ -49,7 +49,7 @@ output_per_mtok = 15.00
 
 - **Secrets stay in env.** `api_key_env` names an environment variable; its value is read at call time and never stored in SQLite, shown in the UI, or written to events. `/api/v1/config` shows only the variable name and whether it is present.
 - **Every real model needs a price entry** keyed by the full `<provider>/<model>` string. Creating or amending a charter with an unpriced model is rejected with a message explaining the pricing block to add. The executor refuses unpriced calls even if the config changed after the charter was written.
-- Prices are **USD per million tokens**. Cost = `(prompt_tokens × input + completion_tokens × output + cache_read_tokens × cache_read) / 1_000_000`. `cache_read_per_mtok` defaults to 0. Cache-read tokens are charged in addition to prompt tokens (adjust your price table if your provider already includes cached tokens in the prompt count).
+- Prices are **USD per million tokens**. Cost = `(prompt_tokens × input + completion_tokens × output + cache_read_tokens × cache_read) / 1_000_000`. `cache_read_per_mtok` defaults to 0. `prompt_tokens` always means **non-cached** input tokens: the OpenAI adapter subtracts `prompt_tokens_details.cached_tokens` from `prompt_tokens` (Anthropic reports `input_tokens` excluding cache reads already), so cached tokens are billed once at the cache-read price.
 - Provider `base_url` values are used exactly as given: OpenAI-compatible providers POST to `{base_url}/chat/completions`; Anthropic POSTs to `{base_url}/messages`.
 
 ## Message conversion

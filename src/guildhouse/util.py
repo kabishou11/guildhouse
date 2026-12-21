@@ -62,13 +62,21 @@ def valid_agent_name(name: str) -> bool:
 
 
 def atomic_write_private(path: Path, content: str) -> None:
+    """Write ``content`` to ``path`` mode 0600 atomically (temp file + replace)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         os.write(fd, content.encode("utf-8"))
+        os.fsync(fd)
     finally:
         os.close(fd)
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise

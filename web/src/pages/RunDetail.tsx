@@ -350,7 +350,9 @@ export default function RunDetail() {
             <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
               <div className="eyebrow flex items-center gap-2 !text-ink">
                 Timeline
-                <span className="font-mono text-[10.5px] font-normal normal-case tracking-normal text-faint">session #{session.last_seq} · {events.length} events · gap-free seq</span>
+                <span className="font-mono text-[10.5px] font-normal normal-case tracking-normal text-faint">
+                  session #{session.last_seq} · {d.events_truncated ? `latest ${events.length} of ${d.events_total} events` : `${events.length} events`} · gap-free seq
+                </span>
               </div>
               <span className="font-mono text-[10.5px] text-faint">newest at the bottom</span>
             </div>

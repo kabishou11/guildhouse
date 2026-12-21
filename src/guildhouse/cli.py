@@ -178,6 +178,8 @@ def serve(
 
     c: CliCtx = ctx.obj
     cfg = ensure_initialized(c.data)
+    if "GUILDHOUSE_DRAIN_SECONDS" not in os.environ:
+        cfg.drain_s = 10.0
     bind_host = host or cfg.host
     bind_port = port or cfg.port
     try:
@@ -211,6 +213,8 @@ def demo(
     c: CliCtx = ctx.obj
     demo_dir = c.data / "demo"
     cfg = ensure_initialized(demo_dir)
+    if "GUILDHOUSE_DRAIN_SECONDS" not in os.environ:
+        cfg.drain_s = 10.0
     state = AppState(cfg, mock_scripts=_scripts())
     out = prepare_demo(state)
     url = f"http://127.0.0.1:{port}"
@@ -259,7 +263,15 @@ def prove(
     from .prove import run_proofs
 
     c: CliCtx = ctx.obj
+    from .prove import SCENARIOS
+
     selected = [s.strip() for s in only.split(",") if s.strip()] if only else None
+    if selected:
+        known = {name for name, _ in SCENARIOS}
+        unknown = [s for s in selected if s not in known]
+        if unknown:
+            console.print(f"[red]Unknown scenario(s):[/red] {', '.join(unknown)}\nAvailable: {', '.join(sorted(known))}")
+            raise typer.Exit(1)
     results = asyncio.run(run_proofs(only=selected))
     ok_count = sum(1 for r in results if r.ok)
     if c.json_out or json_out:
@@ -285,12 +297,13 @@ def mcp(ctx: typer.Context) -> None:
     c: CliCtx = ctx.obj
     try:
         from .mcp_server import run_stdio
+
+        run_stdio(c.data, c.url or None)
     except ImportError as exc:
         console.print(
             f"[red]MCP extra is not installed:[/red] {exc}\nInstall it with: [bold]uv pip install 'guildhouse\\[mcp]'[/bold]"
         )
         raise typer.Exit(1) from None
-    run_stdio(c.data, c.url or None)
 
 
 # --------------------------------------------------------------- HTTP cmds
@@ -633,7 +646,8 @@ def _decide(ctx: typer.Context, approval_id: str, decision: str, reason: str) ->
     if ctx.obj.json_out:
         _emit_json(data)
     else:
-        console.print(f"[green]{decision.capitalize()}d[/green] {approval_id}; run {data['run_id']} requeued.")
+        verb = {"approve": "Approved", "deny": "Denied"}[decision]
+        console.print(f"[green]{verb}[/green] {approval_id}; run {data['run_id']} requeued.")
 
 
 @approvals_app.command("approve")

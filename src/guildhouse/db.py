@@ -4,11 +4,14 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+from .migrations import SCHEMA_VERSION, apply_migrations
+
+
+class SchemaVersionError(RuntimeError):
+    """The database was written by a newer Guildhouse than this code supports."""
 
 
 class Database:
@@ -56,11 +59,30 @@ class Database:
         return conn
 
     def _init_schema(self) -> None:
-        schema = resources.files("guildhouse").joinpath("schema.sql").read_text(encoding="utf-8")
         with self._write_lock:
             conn = self._conn()
-            conn.executescript(schema)
+            current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if current > SCHEMA_VERSION:
+                raise SchemaVersionError(
+                    f"database schema version {current} is newer than this Guildhouse release supports ({SCHEMA_VERSION}); "
+                    "upgrade Guildhouse before opening this data directory"
+                )
+            if current == 0:
+                # Fresh database. schema.sql is the latest schema; guard against a
+                # partially initialised file that already contains tables.
+                tables = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+                if tables > 0:
+                    raise SchemaVersionError(
+                        "database has tables but no schema version; refusing to guess (back it up and inspect manually)"
+                    )
+                conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+            else:
+                if current < SCHEMA_VERSION:
+                    apply_migrations(conn, current, SCHEMA_VERSION)
+                # Idempotent safety net: create anything a migration may have missed.
+                conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.commit()
 
     @contextmanager
     def write(self) -> Iterator[sqlite3.Connection]:

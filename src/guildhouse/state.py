@@ -30,11 +30,11 @@ class AppState:
     async def start(self) -> None:
         await self.runtime.start()
 
-    async def stop(self) -> None:
+    async def stop(self, drain_s: float | None = None) -> None:
         if self._closed:
             return
         self._closed = True
-        await self.runtime.stop()
+        await self.runtime.stop(drain_s=drain_s)
         await self.router.aclose()
         self.db.close()
 

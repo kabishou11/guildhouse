@@ -109,7 +109,6 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             "recent_runs": state.service.list_runs(limit=12),
             "pending_approvals": state.service.list_approvals(status="pending", limit=20),
             "org": state.service.org_graph(),
-            "usage_today": state.service.usage_summary("day")["rows"][-1:] if state.service.usage_summary("day")["rows"] else [],
         }
 
     # ------------------------------------------------------------- agents
@@ -151,10 +150,21 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     # ------------------------------------------------------------ messages
     @app.post("/api/v1/messages", dependencies=[auth], status_code=201)
     async def send_message(payload: dict[str, Any] = Body(...)):
-        to = str(payload.get("to", ""))
-        body = str(payload.get("body", ""))
-        subject = str(payload.get("subject", ""))
-        out = state.service.send_message_to_agent(to, body, sender_kind="human", subject=subject, reply_to=payload.get("reply_to"))
+        to = payload.get("to")
+        body = payload.get("body")
+        subject = payload.get("subject", "")
+        reply_to = payload.get("reply_to")
+        if not isinstance(to, str) or not to.strip():
+            raise BadRequest("'to' must be a non-empty agent name or id")
+        if not isinstance(body, str) or not body.strip():
+            raise BadRequest("'body' must be a non-empty string")
+        if subject is None:
+            subject = ""
+        if not isinstance(subject, str):
+            raise BadRequest("'subject' must be a string")
+        if reply_to is not None and not isinstance(reply_to, str):
+            raise BadRequest("'reply_to' must be a string or null")
+        out = state.service.send_message_to_agent(to.strip(), body, sender_kind="human", subject=subject, reply_to=reply_to)
         state.runtime.wake()
         return out
 
@@ -224,8 +234,14 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
 
     @app.post("/api/v1/approvals/{approval_id}/decision", dependencies=[auth])
     async def decide_approval(approval_id: str, payload: dict[str, Any] = Body(...)):
-        decision = str(payload.get("decision", ""))
-        reason = str(payload.get("reason", "") or "")
+        decision = payload.get("decision")
+        reason = payload.get("reason")
+        if not isinstance(decision, str):
+            raise BadRequest("'decision' must be 'approve' or 'deny'")
+        if reason is None:
+            reason = ""
+        if not isinstance(reason, str):
+            raise BadRequest("'reason' must be a string")
         out = state.service.decide_approval(approval_id, decision, reason=reason, decided_by="owner")
         state.runtime.wake()
         return out

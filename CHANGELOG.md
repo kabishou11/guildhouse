@@ -2,6 +2,24 @@
 
 All notable changes to Guildhouse are documented here. The format follows Keep a Changelog and SemVer.
 
+## [Unreleased]
+
+### Fixed — v0.1.0 code-review hardening (see docs/CODE_REVIEW.md)
+
+- Delegated child reports now redact evidence excerpts for sensitive paths and redact injection-flag excerpts from
+  sensitive reads, so approved secret values never cross into a parent agent's context.
+- Graceful shutdown drains active executors (`GUILDHOUSE_DRAIN_SECONDS`, default 10 s in `serve`/`demo`) instead of
+  turning an in-flight model call into `outcome_unknown`.
+- Idempotent `outcome_unknown` settlement (no double charge); orphaned reservations released when a call row is missing.
+- OpenAI cached tokens are normalised to non-cached input tokens (no double billing).
+- Reject NaN/inf budgets with 400/schema errors instead of SQLite 500s.
+- Pausing an agent now blocks queued root and delegated runs until resume.
+- Agent filters accept ids or names across API, CLI and MCP.
+- Approval note field no longer approves on Enter; schema version guard + migration runner; atomic token/config writes.
+- MCP `assign` returns immediately on `waiting_approval`; missing optional extra shows an install hint.
+- Contracting fixes: read_file line-range errors, newest-2000 event tail + truncation flag, today's spend, typed message
+  validation, CLI deny text, `prove --only` validation, bounded login limiter.
+
 ## [0.1.0] — 2026-12-21
 
 First public release: a local-first, self-hosted governed runtime for long-lived AI agent teams.

@@ -69,6 +69,20 @@ def list_session_events(
     return [format_event(r) for r in rows]
 
 
+def tail_session_events(conn: sqlite3.Connection, session_id: str, limit: int = 2000) -> list[dict[str, Any]]:
+    """Return the most recent ``limit`` events in ascending sequence order."""
+    rows = conn.execute(
+        "SELECT * FROM events WHERE session_id = ? ORDER BY session_seq DESC LIMIT ?",
+        (session_id, limit),
+    ).fetchall()
+    return [format_event(r) for r in reversed(rows)]
+
+
+def count_session_events(conn: sqlite3.Connection, session_id: str) -> int:
+    row = conn.execute("SELECT COUNT(*) AS n FROM events WHERE session_id = ?", (session_id,)).fetchone()
+    return int(row["n"] or 0)
+
+
 def list_run_events(conn: sqlite3.Connection, run_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM events WHERE run_id = ? AND run_seq > ? ORDER BY run_seq ASC",

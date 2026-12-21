@@ -167,7 +167,8 @@ def _prefix_may_contain(dir_rel: str, prefix: str) -> bool:
     return prefix.startswith(dir_rel + "/") or dir_rel.startswith(prefix + "/")
 
 
-def list_files(root: str, allowed_paths: list[str], prefix: str = ".", limit: int = 100) -> list[dict]:
+def list_files(root: str, allowed_paths: list[str], prefix: str = ".", limit: int = 100) -> tuple[list[dict], bool]:
+    """Return (entries, truncated) for files in scope under ``prefix``."""
     prefix = normalize_rel_path(prefix)
     if not scope_allows(allowed_paths, prefix):
         raise PolicyError(f"path '{prefix}' is outside this run's scope")
@@ -196,10 +197,12 @@ def read_file(root: str, allowed_paths: list[str], path: str, start_line: int | 
         lines = [""]
         total = 1
     start = max(1, int(start_line or 1))
-    end = min(total, int(end_line or min(total, start + 199)))
-    if end < start:
-        end = start
-    end = min(end, start + MAX_READ_LINES - 1, total)
+    if start > total:
+        raise JailError(f"start_line {start} is beyond the end of the file ({total} lines)")
+    requested_end = int(end_line) if end_line is not None else min(total, start + 199)
+    if requested_end < start:
+        raise JailError("end_line must be greater than or equal to start_line")
+    end = min(total, requested_end, start + MAX_READ_LINES - 1)
     selected = lines[start - 1 : end]
     formatted_lines = []
     for offset, line in enumerate(selected):

@@ -91,9 +91,6 @@ export default function ApprovalCard({ approval, compact = false }: { approval: 
             placeholder="e.g. allowed for this review, do not quote values"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) mutation.mutate('approve')
-            }}
           />
         </div>
         {mutation.error && <div className="mt-3"><ErrorNote error={mutation.error} /></div>}

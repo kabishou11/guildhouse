@@ -30,8 +30,13 @@ def _resolve(data_dir: Path, url: str | None) -> tuple[str, str]:
 
 
 class GuildhouseClient:
-    def __init__(self, base: str, token: str):
-        self._client = httpx.AsyncClient(base_url=base, headers={"Authorization": f"Bearer {token}"}, timeout=60.0)
+    def __init__(self, base: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._client = httpx.AsyncClient(
+            base_url=base,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=60.0,
+            transport=transport,
+        )
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -79,7 +84,8 @@ class GuildhouseClient:
         while True:
             detail = await self._get(f"/api/v1/runs/{run_id}")
             run = detail["run"]
-            if run["status"] in ("completed", "partial", "failed", "cancelled") or time.monotonic() >= deadline:
+            waiting_on_human = run["status"] == "waiting_approval" and any(a["status"] == "pending" for a in detail["approvals"])
+            if run["status"] in ("completed", "partial", "failed", "cancelled") or waiting_on_human or time.monotonic() >= deadline:
                 break
             await asyncio.sleep(0.5)
         run = detail["run"]
@@ -146,7 +152,10 @@ class GuildhouseClient:
 
 
 def build_server(data_dir: Path, url: str | None = None):
-    from mcp.server.mcpserver import MCPServer
+    try:
+        from mcp.server.mcpserver import MCPServer
+    except ImportError as exc:  # pragma: no cover - depends on optional extra
+        raise ImportError("MCP extra is not installed (need mcp>=2,<3); install with: pip install 'guildhouse[mcp]'") from exc
 
     base, token = _resolve(Path(data_dir), url)
     gh = GuildhouseClient(base, token)

@@ -72,6 +72,7 @@ class Config:
     port: int = 8787
     allow_remote: bool = False
     max_concurrent_runs: int = 4
+    drain_s: float = 0.0
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     pricing: dict[str, ModelPricing] = field(default_factory=dict)
     config_path: Path | None = None
@@ -171,11 +172,22 @@ def ensure_data_dir(data_dir: Path) -> Path:
 
 def ensure_token(data_dir: Path) -> str:
     token_path = Path(data_dir) / "token"
-    if token_path.exists():
-        token = token_path.read_text(encoding="utf-8").strip()
-        if token:
-            return token
     token = secrets.token_urlsafe(32)
+    try:
+        # Exclusive create: if two processes race to initialise, the first token wins
+        # and everyone reads the same file instead of overwriting each other.
+        fd = os.open(str(token_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, (token + "\n").encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return token
+    except FileExistsError:
+        pass
+    existing = token_path.read_text(encoding="utf-8").strip() if token_path.exists() else ""
+    if existing:
+        return existing
     atomic_write_private(token_path, token + "\n")
     return token
 
@@ -216,6 +228,12 @@ def load_config(data_dir: Path | str, env: dict[str, str] | None = None) -> Conf
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_PORT must be an integer") from exc
     cfg.allow_remote = env.get("GUILDHOUSE_ALLOW_REMOTE") == "1"
+    drain_raw = env.get("GUILDHOUSE_DRAIN_SECONDS")
+    if drain_raw is not None:
+        try:
+            cfg.drain_s = max(0.0, float(drain_raw))
+        except ValueError as exc:
+            raise ConfigError("GUILDHOUSE_DRAIN_SECONDS must be a number") from exc
 
     workspace_override = env.get("GUILDHOUSE_WORKSPACE")
     if workspace_override:
