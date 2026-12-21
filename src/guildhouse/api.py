@@ -122,6 +122,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
                 key_id=key_row["id"],
                 allowed_agents=list(key_row["allowed_agents"] or []) or None,
                 max_budget_usd=key_row["max_budget_usd"],
+                max_spend_usd=key_row["max_spend_usd"],
                 max_wait_s=key_row["max_wait_s"],
                 rate_limit_rpm=key_row["rate_limit_rpm"],
                 is_owner=False,

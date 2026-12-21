@@ -142,7 +142,7 @@ Full semantics (HMAC verification, conditions, dedupe, baseline) are in [automat
 ```sh
 guild --data ~/.guildhouse gateway keys
 guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor \
-  --max-budget 0.25 --max-wait 60 --rate-limit 30
+  --max-budget 0.25 --max-spend 5.00 --max-wait 60 --rate-limit 30
 guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
 guild --data ~/.guildhouse gateway calls [--key analytics] [--limit 30]
 ```

@@ -1214,7 +1214,7 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
     table.add_column("max wait", justify="right")
     table.add_column("rate/min", justify="right")
     table.add_column("calls", justify="right")
-    table.add_column("spend", justify="right")
+    table.add_column("spend / limit", justify="right")
     table.add_column("status")
     table.add_column("last used", style="dim")
     keys = data["keys"]
@@ -1230,7 +1230,9 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
             f"{k['max_wait_s']:.0f}s" if k["max_wait_s"] is not None else "—",
             str(k["rate_limit_rpm"]) if k.get("rate_limit_rpm") is not None else "—",
             str(k.get("calls_total", 0)),
-            f"${k.get('spend_usd', 0.0):.4f}" if k.get("spend_usd") else "—",
+            (f"${k.get('spend_usd', 0.0):.4f}" + (f" / ${k['max_spend_usd']:.2f}" if k.get("max_spend_usd") is not None else ""))
+            if (k.get("spend_usd") or k.get("max_spend_usd") is not None)
+            else "—",
             "enabled" if k["enabled"] else "paused",
             k["last_used_at"] or "never",
         )
@@ -1281,6 +1283,7 @@ def gateway_key_new(
     name: str = typer.Argument(..., help="Key name (2-40 chars, lowercase letters, digits, - or _)."),
     agent: list[str] | None = typer.Option(None, "--agent", help="Allowed agent (repeatable; omit to allow all agents)."),  # noqa: B008
     max_budget: float = typer.Option(None, "--max-budget", help="Per-call budget ceiling in USD."),
+    max_spend: float = typer.Option(None, "--max-spend", help="Cumulative spend ceiling across all calls in USD."),
     max_wait: float = typer.Option(None, "--max-wait", help="Wait ceiling in seconds (max 600)."),
     rate_limit: int = typer.Option(None, "--rate-limit", help="Requests per minute ceiling (1-600)."),
 ) -> None:
@@ -1290,6 +1293,8 @@ def gateway_key_new(
         payload["allowed_agents"] = list(agent)
     if max_budget is not None:
         payload["max_budget_usd"] = max_budget
+    if max_spend is not None:
+        payload["max_spend_usd"] = max_spend
     if max_wait is not None:
         payload["max_wait_s"] = max_wait
     if rate_limit is not None:
@@ -1305,7 +1310,7 @@ def gateway_key_new(
                     f"id:      {data['id']}",
                     f"name:    {data['name']}",
                     f"agents:  {', '.join(data['allowed_agents']) or 'all'}",
-                    f"limits:  budget={('$' + format(data['max_budget_usd'], '.2f')) if data['max_budget_usd'] is not None else 'charter cap'} · wait={format(data['max_wait_s'], '.0f') + 's' if data['max_wait_s'] is not None else 'default'} · rate={format(data['rate_limit_rpm'], '.0f') + '/min' if data.get('rate_limit_rpm') is not None else 'unlimited'}",
+                    f"limits:  budget={('$' + format(data['max_budget_usd'], '.2f')) if data['max_budget_usd'] is not None else 'charter cap'} · spend={('$' + format(data['max_spend_usd'], '.2f')) if data.get('max_spend_usd') is not None else 'unlimited'} · wait={format(data['max_wait_s'], '.0f') + 's' if data['max_wait_s'] is not None else 'default'} · rate={format(data['rate_limit_rpm'], '.0f') + '/min' if data.get('rate_limit_rpm') is not None else 'unlimited'}",
                     "",
                     f"key:     {data['key']}",
                     "",

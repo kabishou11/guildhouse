@@ -172,6 +172,7 @@ class GatewayPrincipal:
     key_id: str | None = None
     allowed_agents: list[str] | None = None
     max_budget_usd: float | None = None
+    max_spend_usd: float | None = None
     max_wait_s: float | None = None
     rate_limit_rpm: int | None = None
     is_owner: bool = True
@@ -527,6 +528,18 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
                 f"budget_usd {budget} exceeds this gateway key's max_budget_usd ({principal.max_budget_usd})",
             )
         budget = budget if budget is not None else principal.max_budget_usd
+    if principal.max_spend_usd is not None:
+        spent = state.gateway_keys.spend_for_key(principal.key_id or "")
+        remaining = principal.max_spend_usd - spent
+        if remaining <= 1e-9:
+            raise GatewayError(
+                403,
+                "permission_error",
+                f"gateway key {principal.caller!r} reached its cumulative spend limit "
+                f"(${spent:.4f} of ${principal.max_spend_usd:.4f}); raise max_spend_usd or create a new key",
+            )
+        # Never admit a call that could spend past the remaining key allowance.
+        budget = remaining if budget is None else min(budget, remaining)
     # Scoped keys get their own thread namespace so two callers never share memory by using the same thread id.
     thread_key: str | None = None
     if req.thread_id:

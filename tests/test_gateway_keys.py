@@ -351,3 +351,63 @@ async def test_gateway_call_log_and_spend():
             history = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": "analytics"})).json()["calls"]
             check(len(history) == 1 and history[0]["key_id"] is None and history[0]["key_name"] == "analytics" and history[0]["run_id"] == run_a, history)
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_key_cumulative_spend_limit():
+    scripts = {"gw-spend": _answer("Spend-capped answer.")}
+    agents = [agent_spec("scout", "gw-spend")]
+    async with Env("gk5", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for bad in (0, -1, True, "lots"):
+                rr = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "s-bad", "max_spend_usd": bad})
+                check(rr.status_code == 400, f"max_spend {bad!r} → {rr.status_code}")
+            r = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "capped", "allowed_agents": ["scout"]})
+            check(r.status_code == 201 and r.json()["max_spend_usd"] is None, r.text)
+            key_id, secret = r.json()["id"], r.json()["key"]
+            hdr = {"x-api-key": secret}
+            msg = {"model": "agent:scout", "messages": [{"role": "user", "content": "Answer once so spend is recorded."}]}
+
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 200, rr.text)
+            calls = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": "capped"})).json()["calls"]
+            s1 = calls[0]["cost_usd"]
+            check(s1 > 0, calls)
+
+            # a cumulative allowance below the charter cap: the next call is clamped to the remaining allowance
+            cap = round(s1 * 4 + 0.5, 6)
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"max_spend_usd": cap})
+            check(rr.status_code == 200 and rr.json()["max_spend_usd"] == cap and abs(rr.json()["spend_usd"] - s1) < 1e-9, rr.text)
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 200, rr.text)
+            run_id = rr.headers["x-guildhouse-run-id"]
+            session = state.db.fetchone("SELECT s.budget_cap_usd FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?", (run_id,))
+            remaining = cap - s1
+            check(abs(float(session["budget_cap_usd"]) - remaining) < 1e-5, (dict(session), remaining))
+            listed = (await client.get("/api/v1/gateway/keys", headers=owner)).json()["keys"][0]
+            spent = listed["spend_usd"]
+            check(spent > s1 and listed["calls_total"] == 2 and listed["max_spend_usd"] == cap, listed)
+
+            # lowering the ceiling below the current spend rejects new calls before any run or log row is created
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"max_spend_usd": round(spent * 0.99, 6)})
+            check(rr.status_code == 200, rr.text)
+            before_runs = state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"]
+            before_calls = state.db.fetchone("SELECT COUNT(*) AS n FROM gateway_calls")["n"]
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 403 and rr.json()["error"]["type"] == "permission_error" and "cumulative spend limit" in rr.text, rr.text)
+            rr = await client.post("/v1/chat/completions", headers=hdr, json=msg)
+            check(rr.status_code == 403 and rr.json()["error"]["code"] == "permission_error" and "cumulative spend limit" in rr.text, rr.text)
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before_runs, "spend-capped call created a run")
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM gateway_calls")["n"] == before_calls, "spend-capped call was logged")
+
+            # the owner token is unaffected; clearing the ceiling re-enables the key
+            rr = await client.post("/v1/messages", headers=owner, json=msg)
+            check(rr.status_code == 200, rr.text)
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"max_spend_usd": None})
+            check(rr.status_code == 200 and rr.json()["max_spend_usd"] is None, rr.text)
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 200, rr.text)
+            check(state.service.audit_verify()["ok"], "audit chain broken")
