@@ -37,7 +37,7 @@ would be good news for users.
 | Durable state | JSON / NDJSON file ledgers | SQLite WAL, short single-writer transactions, CAS attempt fencing, resumable checkpoints |
 | Search | Issue #91 (backlog) | FTS5 trigram + LIKE fallback (2-char CJK), filters and snippets |
 | Audit & cost | Usage dashboard; its audit tracks restore/CI gaps (F-10 partial, F-16 open) | Hash-chained audit log with `verify`, usage ledger, tree-level hard budget reservations, 25-finding review (24 fixed), `guild prove` (18 invariants) |
-| Proof | Not part of the repository at this commit | `guild prove`: 18 deterministic end-to-end invariants + 75 pytest tests, run in CI |
+| Proof | Not part of the repository at this commit | `guild prove`: 18 deterministic end-to-end invariants + 80 pytest tests, run in CI |
 
 ## 1. License
 

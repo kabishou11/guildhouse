@@ -56,7 +56,7 @@ features**: governed delegation, hard budgets, approvals, crash-safe receipts â€
 >
 > To keep myself honest I shipped `guild prove`: 18 deterministic end-to-end scenarios (path jail, approval gate,
 > budget hard stop, crash recovery, cancel cascade, message-chain limits, schedule idempotency, webhook signature,
-> channel roundtrip â€¦) plus 75 pytest tests. A 25-finding code review is in the repo: 24 fixed with regression
+> channel roundtrip â€¦) plus 80 pytest tests. A 25-finding code review is in the repo: 24 fixed with regression
 > tests, 1 documented POSIX-only limitation.
 >
 > The repo was relicensed to MITNC-1.0 (MIT + NO CLAUDE).
@@ -94,7 +94,7 @@ features**: governed delegation, hard budgets, approvals, crash-safe receipts â€
 >
 > Guildhouse (v0.2.0) is a self-hosted runtime for long-lived AI agent teams. Agents have charters, bounded
 > fresh-context delegation, hard budgets, human approvals for sensitive reads, crash-safe receipts and a
-> hash-chained audit log. No shell or network tools. It ships 18 deterministic proofs and 75 tests so claims are
+> hash-chained audit log. No shell or network tools. It ships 18 deterministic proofs and 80 tests so claims are
 > checkable.
 >
 > v0.2 adds Teams & Topics, schedules/triggers, and governed Slack/Feishu channels. MITNC-1.0 licensed.

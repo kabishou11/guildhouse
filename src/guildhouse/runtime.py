@@ -40,6 +40,7 @@ from .channels import ChannelService
 from .config import Config
 from .db import Database
 from .events import append_event
+from .gateway import record_thread_turn
 from .jail import JailError
 from .ledger import (
     TERMINAL_STATUSES,
@@ -1398,6 +1399,18 @@ class Runtime:
                     self.channels.on_root_finalized(conn, fresh, dict(src), status, summary)
                 except Exception:  # pragma: no cover - outbound bookkeeping must not break finalisation
                     log.exception("channel outbox handoff failed for run %s", fresh["id"])
+                if src["origin"] == "gateway":
+                    try:
+                        record_thread_turn(
+                            conn,
+                            fresh["agent_id"],
+                            src["origin_ref"],
+                            fresh["id"],
+                            ok=status in ("completed", "partial"),
+                            summary=summary,
+                        )
+                    except Exception:  # pragma: no cover - memory bookkeeping must not break finalisation
+                        log.exception("gateway thread bookkeeping failed for run %s", fresh["id"])
                 conn.execute("UPDATE messages SET status = ?, answered_at = ? WHERE id = ?", (msg_status, now, src["id"]))
                 reply_body = summary or f"[{status}] {reason}" + (f": {error}" if error else "")
                 reply_id = make_id("msg")
