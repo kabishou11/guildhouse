@@ -9,7 +9,7 @@ features**: governed delegation, hard budgets, approvals, crash-safe receipts â€
 | What | URL |
 |---|---|
 | Source | https://github.com/kabishou11/guildhouse |
-| Landing page | https://kabishou11.github.io/guildhouse/ |
+| Landing page | https://www.kabishou.com/guildhouse/ |
 | v0.2.0 release (wheel + sdist) | https://github.com/kabishou11/guildhouse/releases/tag/v0.2.0 |
 | Proof output | https://github.com/kabishou11/guildhouse/blob/main/docs/evidence/prove.txt |
 | Comparison (pinned to CodexLoom `332d4a8`) | https://github.com/kabishou11/guildhouse/blob/main/docs/comparison.md |
@@ -125,7 +125,7 @@ features**: governed delegation, hard budgets, approvals, crash-safe receipts â€
 
 ## 7. GitHub-native promotion (what we can do from `gh`)
 
-- [x] Landing page on GitHub Pages (`/docs/index.html`), repo **Homepage** set to the Pages URL.
+- [x] Landing page served by GitHub Pages from `/docs/index.html` at https://www.kabishou.com/guildhouse/ (the account's Pages custom domain); repo **Homepage** set.
 - [x] GitHub **Discussions** enabled with a launch / feedback thread.
 - [x] Repo description + topics updated for v0.2 (charters, topics, schedules, channels, MITNC).
 - [ ] PR to [`manuelpaulo/awesome-mitnc`](https://github.com/manuelpaulo/awesome-mitnc): add a `confirmed`

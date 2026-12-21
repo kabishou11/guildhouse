@@ -23,7 +23,7 @@ Guildhouse 是一个公开的、自托管的 **长期 AI Agent 团队运行时**
 
 **CodexLoom 把一条条 Thread 织成了组织；Guildhouse 给这个组织装上了受治理的运行时。**
 
-[官网](https://kabishou11.github.io/guildhouse/) · [60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：18 条不变量](#guild-prove18-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[官网](https://www.kabishou.com/guildhouse/) · [60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：18 条不变量](#guild-prove18-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse 总览：委派图、实时运行列表与一条等待盖章的敏感文件审批" width="100%">
@@ -319,7 +319,7 @@ Provider 流式输出、飞书加密事件、原生 Parall 适配、Telegram、�
 - **贡献：** 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`make install && make web` 后跑 `make test`、`make lint`、`uv run guild prove`。
 - **安全：** 漏洞请通过 GitHub Security Advisories 私下报告，见 [SECURITY.md](SECURITY.md)；威胁模型见 [docs/security.md](docs/security.md)。
 - **许可：** [MITNC-1.0](LICENSE)（MIT + NO CLAUDE，SPDX `LicenseRef-MITNC-1.0`）。对除 Anthropic, PBC 及其关联方之外的所有人授予 MIT 式权利；独立开发者与公司可自托管、内嵌、修改，也可作为托管服务提供。具体排除与传导条款以 `LICENSE` 原文为准。2026-12-21 之前发布的 v0.1.0 产物仍为 Apache-2.0；`main` 及后续版本为 MITNC-1.0。
-- **官网：** [kabishou11.github.io/guildhouse](https://kabishou11.github.io/guildhouse/) · **发布素材：** [docs/launch-kit.md](docs/launch-kit.md)
+- **官网：** [kabishou11.github.io/guildhouse](https://www.kabishou.com/guildhouse/) · **发布素材：** [docs/launch-kit.md](docs/launch-kit.md)
 - **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.2.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>
