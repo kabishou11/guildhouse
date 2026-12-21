@@ -20,7 +20,7 @@
     <circle cx="28" cy="20.5" r="1.7" fill="#f2ecdf"/>
   </g>
   <text x="112" y="55" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="13" font-weight="600" letter-spacing="2.4" fill="#181511">GUILDHOUSE</text>
-  <text x="112" y="73" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="9" letter-spacing="1.9" fill="#7b7160">THE GOVERNED AGENT OFFICE · V0.1 · APACHE-2.0</text>
+  <text x="112" y="73" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="9" letter-spacing="1.9" fill="#7b7160">THE GOVERNED AGENT OFFICE · V0.1 · MITNC-1.0</text>
 
   <!-- left: headline -->
   <text x="56" y="142" font-family="'IBM Plex Mono', ui-monospace, Menlo, monospace" font-size="10.5" letter-spacing="1.8" fill="#b1351b">◆  CHARTERED AGENTS · HUMAN SEALS · HARD BUDGETS</text>

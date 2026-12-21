@@ -44,7 +44,7 @@ export default function Login({ onAuthed }: { onAuthed: () => void }) {
               <div className="eyebrow !text-[9px]">governed agent office</div>
             </div>
           </div>
-          <span className="font-mono text-[10.5px] uppercase tracking-widest text-muted">local-first · Apache-2.0</span>
+          <span className="font-mono text-[10.5px] uppercase tracking-widest text-muted">local-first · MITNC-1.0</span>
         </header>
 
         <main className="grid flex-1 items-center gap-10 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-16">

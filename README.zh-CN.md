@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml"><img src="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-181511.svg" alt="License: Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-2b5a86.svg" alt="Python 3.11+"></a>
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-stdio-d5472a.svg" alt="MCP stdio"></a>
 </p>
@@ -16,7 +16,7 @@
 
 **简体中文** · [English](README.md)
 
-Guildhouse 是一个开源的、自托管的 **长期 AI Agent 团队运行时**。每个 Agent 拥有持久身份和一份不可变、带版本的
+Guildhouse 是一个公开的、自托管的 **长期 AI Agent 团队运行时**（MITNC-1.0：对除 Anthropic 之外的所有人采用 MIT 式条款）。每个 Agent 拥有持久身份和一份不可变、带版本的
 **宪章（Charter）**。需要时，Agent 用 `delegate(role, brief)` 把一项有边界的只读子任务交给队友：子任务在**全新上下文**里
 运行，可与兄弟任务**并行**、共享同一棵任务树的**硬预算**，并且工具与路径范围只能比父任务更窄。读取敏感文件要等人类盖章。
 每次模型调用先预留、后结算；每个动作都写进哈希链审计日志。
@@ -87,7 +87,7 @@ Guildhouse 回答的是下一个问题：**这个组织能不能做可问责的�
 
 | | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
 |---|---|---|
-| **许可** | Elastic License 2.0——source-available，禁止托管服务化（[LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)） | **Apache-2.0**（OSI 开源） |
+| **许可** | Elastic License 2.0——source-available，禁止托管服务化（[LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)） | **MITNC-1.0**（MIT + NO CLAUDE）：对除 **Anthropic, PBC 及其关联方** 之外的所有人采用 MIT 式条款（[LICENSE](LICENSE)，SPDX `LicenseRef-MITNC-1.0`） |
 | **运行时** | 构建在 Codex 上：包一个共享的 `codex app-server`（[README](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/README.md)、[handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)） | **自带受治理 loop**，不锁 Codex CLI |
 | **模型** | 跟着 Codex 走 | OpenAI-compatible（LiteLLM、vLLM、Ollama、DeepSeek、Qwen、OpenRouter…）、Anthropic Messages、离线 `mock` |
 | **任务内委派** | Agent 间靠持久消息与 Topic 异步协作；没有"带着新上下文跑完再把结果交回调用者"的任务级子 run | **`delegate(role, brief)`**：fresh context、并行 fan-out + all-settled join、深度/并发/派发上限、工具与 scope 只收紧、共享树预算、引擎自动采集证据 |
@@ -102,7 +102,7 @@ Guildhouse 回答的是下一个问题：**这个组织能不能做可问责的�
 Desktop/Mobile 多端续接、更成熟的 UI 与真实社区。这些都在我们的[路线图](#路线图与-v01-刻意不做的事)里。CodexLoom
 率先证明了这个品类，值得尊重。
 
-> Guildhouse 是独立项目，**没有复制** CodexLoom 的任何代码或文案（它用 ELv2，我们用 Apache-2.0）。上表每条 CodexLoom
+> Guildhouse 是独立项目，**没有复制** CodexLoom 的任何代码或文案（它用 ELv2，我们用 MITNC-1.0）。上表每条 CodexLoom
 > 陈述都给了公开 permalink，可自行核验；完整引用与分析见 [docs/comparison.md](docs/comparison.md)。
 
 ---
@@ -291,7 +291,7 @@ Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以�
 
 - **贡献：** 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`make install && make web` 后跑 `make test`、`make lint`、`uv run guild prove`。
 - **安全：** 漏洞请通过 GitHub Security Advisories 私下报告，见 [SECURITY.md](SECURITY.md)；威胁模型见 [docs/security.md](docs/security.md)。
-- **许可：** [Apache-2.0](LICENSE)。可自托管、内嵌、修改，也可作为托管服务提供。
+- **许可：** [MITNC-1.0](LICENSE)（MIT + NO CLAUDE，SPDX `LicenseRef-MITNC-1.0`）。对除 Anthropic, PBC 及其关联方之外的所有人授予 MIT 式权利；独立开发者与公司可自托管、内嵌、修改，也可作为托管服务提供。具体排除与传导条款以 `LICENSE` 原文为准。2026-12-21 之前发布的 v0.1.0 产物仍为 Apache-2.0；`main` 及后续版本为 MITNC-1.0。
 - **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>

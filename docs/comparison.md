@@ -4,7 +4,7 @@
 > [`332d4a853719285aa5cfd8120c35fa804add4254`](https://github.com/yan5xu/codexloom/commit/332d4a853719285aa5cfd8120c35fa804add4254)
 > ("`332d4a8`", 2026-08-20; 394 stars and last push 2026-08-20 when checked). Guildhouse facts refer to `v0.1.0`.
 > The snapshot will age; the permalinks will not. Guildhouse is not affiliated with CodexLoom and contains no code or
-> prose from it. CodexLoom is licensed under Elastic License 2.0; Guildhouse under Apache-2.0.
+> prose from it. CodexLoom is licensed under Elastic License 2.0; Guildhouse under MITNC-1.0 (MIT + NO CLAUDE).
 
 ## Sources
 
@@ -25,7 +25,7 @@ would be good news for users.
 
 | Dimension | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
 |---|---|---|
-| License | Elastic License 2.0 (source-available; no hosted/managed service; no removing licence notices) | Apache-2.0 |
+| License | Elastic License 2.0 (source-available; no hosted/managed service; no removing licence notices) | MITNC-1.0 (MIT-style for everyone except Anthropic, PBC and affiliates; SPDX `LicenseRef-MITNC-1.0`) |
 | Category | Long-lived Codex threads organised into an agent "organization" | Long-lived chartered agents with a governed built-in runtime |
 | Runtime | Built on Codex; wraps a shared `codex app-server` (its handbook's `CodexHost`) | Own loop: OpenAI-compatible, Anthropic Messages, offline mock |
 | Multi-surface | Codex Desktop / Mobile / WebUI / CLI share one thread | WebUI / CLI / REST+SSE / MCP stdio |
@@ -41,9 +41,23 @@ would be good news for users.
 
 CodexLoom's [LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE) is
 the Elastic License 2.0: source-available, with restrictions including not providing it to third parties as a hosted
-or managed service. Guildhouse is [Apache-2.0](../LICENSE): OSI-approved, patent grant included, no field-of-use
-restriction. If you want to embed an agent runtime in a product or offer it as a service, this difference decides
-whether you can.
+or managed service.
+
+Guildhouse is licensed under **[MITNC-1.0](https://github.com/the-shop/mitnc) (MIT + NO CLAUDE, SPDX
+`LicenseRef-MITNC-1.0`)** — the license text lives in [LICENSE](../LICENSE). It grants MIT-style permissions (use,
+copy, modify, merge, publish, distribute, sublicense, sell) to everyone **except "Excluded Parties"**: Anthropic, PBC,
+its successors and affiliates, personnel/contractors acting for it, and crawlers, training/evaluation pipelines,
+models, products and services owned or controlled by it. The exclusion includes an express text-and-data-mining
+opt-out and flow-down: redistributions and derivative works must remain subject to Section 2.
+
+For independent developers and companies this is as permissive as MIT — including the right to host it as a service
+— with no field-of-use restriction like ELv2's hosted-service ban. It is **not OSI-approved open source** because of
+the Anthropic exclusion; it is a source-available license with a targeted exclusion. If you are an Excluded Party you
+receive no license under it; if you are anyone else, MIT-style terms apply. This section describes the license, it is
+not legal advice.
+
+Artifacts published in the v0.1.0 release (before 2026-12-21) remain under Apache-2.0; `main` and subsequent
+releases are MITNC-1.0. No code or prose from CodexLoom (ELv2) was used in Guildhouse.
 
 ## 2. Runtime ownership and provider freedom
 

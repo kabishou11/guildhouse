@@ -4,6 +4,15 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Changed — license
+
+- Repository relicensed from Apache-2.0 to **MITNC-1.0 (MIT + NO CLAUDE)** ([LICENSE](LICENSE), SPDX
+  `LicenseRef-MITNC-1.0`, canonical text from https://github.com/the-shop/mitnc). MIT-style terms for everyone except
+  Anthropic, PBC and its affiliates. v0.1.0 release artifacts published earlier remain Apache-2.0. Package metadata now
+  uses PEP 639 `license = "LicenseRef-MITNC-1.0"` / `license-files = ["LICENSE"]`; READMEs, UI footers, hero and docs
+  updated.
+
+
 ### Added — v0.2 organisation layer (PR: team & topics)
 
 - Reporting lines (`org_relations`: one manager per agent, no cycles) and collaboration groups with responsibilities; audited; Team page with org chart, delegation map and inline editing; `guild team …` CLI.
