@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml"><img src="https://github.com/kabishou11/guildhouse/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-181511.svg" alt="License: Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-2b5a86.svg" alt="Python 3.11+"></a>
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-stdio-d5472a.svg" alt="MCP stdio"></a>
 </p>
@@ -15,7 +15,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Guildhouse is an open-source, self-hosted runtime for AI agent teams. Every agent holds a durable identity and an
+Guildhouse is a public, self-hosted runtime for AI agent teams (MITNC-1.0: MIT-style terms for everyone except Anthropic). Every agent holds a durable identity and an
 immutable, versioned **charter**. When work calls for it, an agent uses `delegate(role, brief)` to hand a bounded,
 read-only subtask to a teammate in a **fresh context** — in parallel, under a shared hard budget, with tools and
 scope strictly narrowed. Sensitive files wait for a human's seal. Every model call reserves and settles against a
@@ -89,7 +89,7 @@ Here is the honest, pinned comparison. CodexLoom facts refer to commit
 
 | | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
 |---|---|---|
-| **License** | Elastic License 2.0 — source-available, no hosted-service use ([LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)) | **Apache-2.0** (OSI open source) |
+| **License** | Elastic License 2.0 — source-available, no hosted-service use ([LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)) | **MITNC-1.0** (MIT + NO CLAUDE): MIT-style terms for everyone **except Anthropic, PBC and its affiliates** ([LICENSE](LICENSE), SPDX `LicenseRef-MITNC-1.0`) |
 | **Runtime** | Built on Codex: wraps a shared `codex app-server` ([README](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/README.md), [handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)) | **Built-in governed loop** — no CLI lock-in |
 | **Models** | Wherever Codex runs | OpenAI-compatible (LiteLLM, vLLM, Ollama, DeepSeek, Qwen, OpenRouter…), Anthropic Messages, offline `mock` |
 | **Task-scoped delegation** | Agents coordinate asynchronously through durable messages and topics; no task-scoped child returned to a caller | **`delegate(role, brief)`**: fresh context, parallel fan-out + all-settled join, depth/parallel/dispatch caps, tools & scope narrowed, shared tree budget, engine-collected evidence |
@@ -105,7 +105,7 @@ persistent Triggers, Topics, continuity across Codex Desktop & Mobile, a much mo
 Those are on our [roadmap](#roadmap--not-in-v01). CodexLoom deserves credit for proving the category.
 
 > Guildhouse is an independent project. No code or prose from CodexLoom was copied (its license is ELv2, ours is
-> Apache-2.0). Every CodexLoom statement above is pinned to a public permalink and re-checkable; read
+> MITNC-1.0). Every CodexLoom statement above is pinned to a public permalink and re-checkable; read
 > [docs/comparison.md](docs/comparison.md) for the full analysis and exact quotes.
 
 ---
@@ -300,7 +300,7 @@ groups landed in v0.2; schedules and triggers are in progress.)
 
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
-- **License:** [Apache-2.0](LICENSE). You can self-host it, embed it, modify it, and offer it as a service.
+- **License:** [MITNC-1.0](LICENSE) (MIT + NO CLAUDE, SPDX `LicenseRef-MITNC-1.0`). MIT-style permissions for everyone except Anthropic, PBC and its affiliates; independent developers and companies can self-host, embed, modify and offer it as a service. See `LICENSE` for the exact exclusion and flow-down terms. Artifacts of v0.1.0 published before 2026-12-21 remain under Apache-2.0; `main` and later releases are MITNC-1.0.
 - **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

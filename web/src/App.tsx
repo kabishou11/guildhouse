@@ -100,7 +100,7 @@ function Layout({ onLogout, children }: { onLogout: () => void; children: React.
             <Lock size={14} /> Lock office
           </button>
           <div className="flex items-center justify-between px-2 font-mono text-[10px] text-faint">
-            <span>v0.1.0 · Apache-2.0</span>
+            <span>v0.1.0 · MITNC-1.0</span>
             <a className="gh-link !text-faint" href="https://github.com/kabishou11/guildhouse" target="_blank" rel="noreferrer">
               source
             </a>

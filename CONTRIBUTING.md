@@ -67,7 +67,7 @@ If a change seems to require breaking one of these, open an issue first.
 - Update docs when user-visible behaviour, configuration or APIs change (`README*.md`, `docs/`, `CHANGELOG.md`).
 - Make sure `uv run ruff check src tests`, `uv run pytest -q`, `uv run guild prove` and `cd web && npm run build` pass.
 - Never commit real API keys, tokens or private research data. Use `mock/*` scripts in tests.
-- By contributing you agree your work is licensed under Apache-2.0.
+- By contributing you agree your work is licensed under MITNC-1.0 (MIT + NO CLAUDE; see [LICENSE](LICENSE)).
 
 ## Code style
 
