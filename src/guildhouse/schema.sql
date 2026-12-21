@@ -478,6 +478,8 @@ CREATE TABLE IF NOT EXISTS gateway_keys (
   allowed_agents TEXT NOT NULL DEFAULT '[]',
   max_budget_usd REAL,
   max_wait_s REAL,
+  rate_limit_rpm INTEGER,
+  calls_total INTEGER NOT NULL DEFAULT 0,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
