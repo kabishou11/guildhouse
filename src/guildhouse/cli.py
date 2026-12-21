@@ -1212,11 +1212,13 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
     table.add_column("allowed agents")
     table.add_column("max budget", justify="right")
     table.add_column("max wait", justify="right")
+    table.add_column("rate/min", justify="right")
+    table.add_column("calls", justify="right")
     table.add_column("status")
     table.add_column("last used", style="dim")
     keys = data["keys"]
     if not keys:
-        table.add_row("—", "(none)", "—", "—", "—", "—", "—", "—")
+        table.add_row("—", "(none)", "—", "—", "—", "—", "—", "—", "—", "—")
     for k in keys:
         table.add_row(
             k["id"],
@@ -1225,6 +1227,8 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
             ", ".join(k["allowed_agents"]) or "all",
             f"${k['max_budget_usd']:.2f}" if k["max_budget_usd"] is not None else "—",
             f"{k['max_wait_s']:.0f}s" if k["max_wait_s"] is not None else "—",
+            str(k["rate_limit_rpm"]) if k.get("rate_limit_rpm") is not None else "—",
+            str(k.get("calls_total", 0)),
             "enabled" if k["enabled"] else "paused",
             k["last_used_at"] or "never",
         )
@@ -1238,6 +1242,7 @@ def gateway_key_new(
     agent: list[str] | None = typer.Option(None, "--agent", help="Allowed agent (repeatable; omit to allow all agents)."),  # noqa: B008
     max_budget: float = typer.Option(None, "--max-budget", help="Per-call budget ceiling in USD."),
     max_wait: float = typer.Option(None, "--max-wait", help="Wait ceiling in seconds (max 600)."),
+    rate_limit: int = typer.Option(None, "--rate-limit", help="Requests per minute ceiling (1-600)."),
 ) -> None:
     """Create a scoped gateway key. The secret is printed once."""
     payload: dict[str, Any] = {"name": name}
@@ -1247,6 +1252,8 @@ def gateway_key_new(
         payload["max_budget_usd"] = max_budget
     if max_wait is not None:
         payload["max_wait_s"] = max_wait
+    if rate_limit is not None:
+        payload["rate_limit_rpm"] = rate_limit
     data = _call(ctx, "POST", "/api/v1/gateway/keys", json=payload)
     if ctx.obj.json_out:
         _emit_json(data)
@@ -1258,7 +1265,7 @@ def gateway_key_new(
                     f"id:      {data['id']}",
                     f"name:    {data['name']}",
                     f"agents:  {', '.join(data['allowed_agents']) or 'all'}",
-                    f"limits:  budget={('$' + format(data['max_budget_usd'], '.2f')) if data['max_budget_usd'] is not None else 'charter cap'} · wait={format(data['max_wait_s'], '.0f') + 's' if data['max_wait_s'] is not None else 'default'}",
+                    f"limits:  budget={('$' + format(data['max_budget_usd'], '.2f')) if data['max_budget_usd'] is not None else 'charter cap'} · wait={format(data['max_wait_s'], '.0f') + 's' if data['max_wait_s'] is not None else 'default'} · rate={format(data['rate_limit_rpm'], '.0f') + '/min' if data.get('rate_limit_rpm') is not None else 'unlimited'}",
                     "",
                     f"key:     {data['key']}",
                     "",

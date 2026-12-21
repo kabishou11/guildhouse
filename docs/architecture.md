@@ -47,7 +47,7 @@ flowchart LR
 | `automations.py` | Cron math, idempotent occurrence messages, schedules & triggers CRUD, HMAC webhook verification, condition/template engine, GitHub payload filtering and poll bookkeeping |
 | `channels.py` | Channel connections, addresses, candidates, memberships; provider adapters (mock, signed webhook, Slack Events/chat.postMessage, Feishu events/IM); inbox ingest pipeline; outbox lease/retry worker; final-answer handoff |
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
-| `gateway_keys.py` | Scoped gateway API keys (`ghk_…`): SHA-256 hash storage, allowed-agent / budget / wait limits, enable/pause/revoke, `last_used_at`, `gateway_key.*` audit entries |
+| `gateway_keys.py` | Scoped gateway API keys (`ghk_…`): SHA-256 hash storage, allowed-agent / budget / wait / rate limits, call counter, enable/pause/revoke, `last_used_at`, `gateway_key.*` audit entries |
 | `gateway.py` | Model-shaped ingress: Anthropic Messages (`POST /v1/messages`) and OpenAI Chat Completions (`POST /v1/chat/completions`), `GET /v1/models`, `GET /v1/gateway/runs/{id}`: message flattening, gateway-origin durable assignment, thread memory injection, wait/approval polling, error envelopes and SSE response shaping |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE + `/v1` gateway ingress (Bearer or `x-api-key` owner token), auth, Origin enforcement, headers, rate limiter |
@@ -83,7 +83,7 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `memberships` | Conversation × agent contract: purpose/role/guidance, trigger/reply/outbound policies, trust domain, paused/active, version; unique `(channel, conversation)` |
 | `inbox_messages`, `outbox_messages` | Deduped inbound events and leased outbound deliveries (`queued`/`sending`/`sent`/`failed`, attempts, next_attempt_at, external ids) |
 | `schedules` | Cron schedules: `cron`, `timezone`, `prompt`, optional `budget_usd`, `enabled`, `next_run_at`, `last_run_at`, `last_message_id` |
-| `gateway_keys` | Scoped `ghk_…` keys for `/v1/*` only (schema v7): `key_hash`, `key_prefix`, `allowed_agents`, `max_budget_usd`, `max_wait_s`, `enabled`, `last_used_at` |
+| `gateway_keys` | Scoped `ghk_…` keys for `/v1/*` only (schema v7, +`rate_limit_rpm`/`calls_total` in v8): `key_hash`, `key_prefix`, `allowed_agents`, `max_budget_usd`, `max_wait_s`, `enabled`, `last_used_at` |
 | `gateway_threads` | Per-`(agent, thread_id)` memory for gateway ingress (schema v6): `turns` (bounded user/assistant transcript, ≤ 6 turns / 6000 chars), `pending` (current requests awaiting finalisation), `turn_count` |
 | `triggers` | Webhook / GitHub triggers: `kind`, `config`, `secret`, `prompt_template`, `enabled`, `one_shot`, `state` (seen map, poll bookkeeping), `fire_count`, `last_fired_at` |
 | `search_fts` | FTS5 virtual table (`trigram`): `kind` (`message`/`report`/`artifact`/`topic`), `ref_id`, `agent_id`, `session_id`, `title`, `body` |

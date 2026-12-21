@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from importlib import resources
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # version -> package resource file applied when upgrading *to* that version
 MIGRATIONS: dict[int, str] = {
@@ -21,6 +21,7 @@ MIGRATIONS: dict[int, str] = {
     5: "migrations/v5.sql",
     6: "migrations/v6.sql",
     7: "migrations/v7.sql",
+    8: "migrations/v8.sql",
 }
 
 

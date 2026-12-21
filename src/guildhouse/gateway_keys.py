@@ -13,6 +13,7 @@ import math
 import re
 import secrets
 import sqlite3
+import time
 from typing import Any
 
 from .audit import append_audit
@@ -55,6 +56,14 @@ def _clean_allowed_agents(conn: sqlite3.Connection, value: Any) -> list[str]:
     return names
 
 
+def _clean_rpm(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > 600:
+        raise BadRequest("rate_limit_rpm must be an integer between 1 and 600, or null")
+    return value
+
+
 def _clean_limit(value: Any, name: str, *, maximum: float | None = None) -> float | None:
     if value is None:
         return None
@@ -65,6 +74,28 @@ def _clean_limit(value: Any, name: str, *, maximum: float | None = None) -> floa
         bound = f"between 0 and {maximum}" if maximum is not None else "positive"
         raise BadRequest(f"{name} must be a finite {bound} number")
     return number
+
+
+class KeyRateLimiter:
+    """In-process sliding-window limiter per gateway key (best-effort; resets on restart)."""
+
+    def __init__(self, window_s: float = 60.0):
+        self.window_s = window_s
+        self._hits: dict[str, list[float]] = {}
+
+    def allow(self, key_id: str, rpm: int, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        if len(self._hits) > 4096:
+            for existing in list(self._hits):
+                if not any(now - t < self.window_s for t in self._hits[existing]):
+                    self._hits.pop(existing, None)
+        hits = [t for t in self._hits.get(key_id, []) if now - t < self.window_s]
+        if len(hits) >= rpm:
+            self._hits[key_id] = hits
+            return False
+        hits.append(now)
+        self._hits[key_id] = hits
+        return True
 
 
 class GatewayKeyService:
@@ -80,6 +111,8 @@ class GatewayKeyService:
             "allowed_agents": jload(row["allowed_agents"], []),
             "max_budget_usd": row["max_budget_usd"],
             "max_wait_s": row["max_wait_s"],
+            "rate_limit_rpm": row["rate_limit_rpm"],
+            "calls_total": int(row["calls_total"] or 0),
             "enabled": bool(row["enabled"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -102,6 +135,7 @@ class GatewayKeyService:
         name = _clean_name(data.get("name"))
         max_budget = _clean_limit(data.get("max_budget_usd"), "max_budget_usd")
         max_wait = _clean_limit(data.get("max_wait_s"), "max_wait_s", maximum=MAX_WAIT_CAP_S)
+        rate_limit = _clean_rpm(data.get("rate_limit_rpm"))
         secret = KEY_PREFIX + secrets.token_urlsafe(24)
         with self.db.write() as conn:
             if conn.execute("SELECT 1 FROM gateway_keys WHERE name = ?", (name,)).fetchone():
@@ -110,13 +144,20 @@ class GatewayKeyService:
             key_id = make_id("gky")
             now = now_iso()
             conn.execute(
-                """INSERT INTO gateway_keys (id, name, key_hash, key_prefix, allowed_agents, max_budget_usd, max_wait_s, enabled, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
-                (key_id, name, hash_key(secret), secret[:12], jdump(allowed), max_budget, max_wait, now, now),
+                """INSERT INTO gateway_keys (id, name, key_hash, key_prefix, allowed_agents, max_budget_usd, max_wait_s, rate_limit_rpm, enabled, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)""",
+                (key_id, name, hash_key(secret), secret[:12], jdump(allowed), max_budget, max_wait, rate_limit, now, now),
             )
             append_audit(
                 conn, "owner", "gateway_key.created", "gateway_key", key_id,
-                {"name": name, "key_prefix": secret[:12], "allowed_agents": allowed, "max_budget_usd": max_budget, "max_wait_s": max_wait},
+                {
+                    "name": name,
+                    "key_prefix": secret[:12],
+                    "allowed_agents": allowed,
+                    "max_budget_usd": max_budget,
+                    "max_wait_s": max_wait,
+                    "rate_limit_rpm": rate_limit,
+                },
             )
             return {**self._payload(conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone()), "key": secret}
 
@@ -140,6 +181,10 @@ class GatewayKeyService:
             if "max_wait_s" in data:
                 max_wait = _clean_limit(data["max_wait_s"], "max_wait_s", maximum=MAX_WAIT_CAP_S)
                 changes["max_wait_s"] = max_wait
+            rate_limit = row["rate_limit_rpm"]
+            if "rate_limit_rpm" in data:
+                rate_limit = _clean_rpm(data["rate_limit_rpm"])
+                changes["rate_limit_rpm"] = rate_limit
             enabled = bool(row["enabled"])
             if "enabled" in data:
                 if not isinstance(data["enabled"], bool):
@@ -147,10 +192,10 @@ class GatewayKeyService:
                 enabled = data["enabled"]
                 changes["enabled"] = enabled
             if not changes:
-                raise BadRequest("nothing to update (allowed_agents, max_budget_usd, max_wait_s, enabled)")
+                raise BadRequest("nothing to update (allowed_agents, max_budget_usd, max_wait_s, rate_limit_rpm, enabled)")
             conn.execute(
-                "UPDATE gateway_keys SET allowed_agents = ?, max_budget_usd = ?, max_wait_s = ?, enabled = ?, updated_at = ? WHERE id = ?",
-                (jdump(allowed), max_budget, max_wait, int(enabled), now_iso(), key_id),
+                "UPDATE gateway_keys SET allowed_agents = ?, max_budget_usd = ?, max_wait_s = ?, rate_limit_rpm = ?, enabled = ?, updated_at = ? WHERE id = ?",
+                (jdump(allowed), max_budget, max_wait, rate_limit, int(enabled), now_iso(), key_id),
             )
             append_audit(conn, "owner", "gateway_key.updated", "gateway_key", key_id, {"name": row["name"], "changes": changes})
             return self._payload(conn.execute("SELECT * FROM gateway_keys WHERE id = ?", (key_id,)).fetchone())
@@ -182,4 +227,5 @@ class GatewayKeyService:
             "allowed_agents": jload(row["allowed_agents"], []),
             "max_budget_usd": row["max_budget_usd"],
             "max_wait_s": row["max_wait_s"],
+            "rate_limit_rpm": row["rate_limit_rpm"],
         }

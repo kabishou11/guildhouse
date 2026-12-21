@@ -142,13 +142,13 @@ Full semantics (HMAC verification, conditions, dedupe, baseline) are in [automat
 ```sh
 guild --data ~/.guildhouse gateway keys
 guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor \
-  --max-budget 0.25 --max-wait 60
+  --max-budget 0.25 --max-wait 60 --rate-limit 30
 guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
 ```
 
-`gateway new` prints the `ghk_…` secret once; only a hash is stored. Scoped keys work on `POST /v1/messages` and
-`POST /v1/chat/completions` only, with the allowed-agent / budget / wait limits described in
-[gateway.md](gateway.md#scoped-gateway-keys).
+`gateway new` prints the `ghk_…` secret once; only a hash is stored. `gateway keys` shows limits, per-minute rate
+and call count (`calls_total`). Scoped keys work on `POST /v1/messages` and `POST /v1/chat/completions` only, with
+the allowed-agent / budget / wait / rate limits described in [gateway.md](gateway.md#scoped-gateway-keys).
 
 ## Demo data directory
 

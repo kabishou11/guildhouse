@@ -36,15 +36,15 @@ the owner-token REST API:
 ```sh
 guild --data ~/.guildhouse gateway keys
 guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor \
-  --max-budget 0.25 --max-wait 60
+  --max-budget 0.25 --max-wait 60 --rate-limit 30
 guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
 ```
 
 | REST route (owner token only) | Purpose |
 |---|---|
 | `GET /api/v1/gateway/keys` | List keys (metadata only: prefix, limits, last use; never the secret or hash) |
-| `POST /api/v1/gateway/keys` | Create `{name, allowed_agents?, max_budget_usd?, max_wait_s?}` → returns the secret once |
-| `PATCH /api/v1/gateway/keys/{id}` | Update `allowed_agents`, `max_budget_usd`, `max_wait_s`, `enabled` |
+| `POST /api/v1/gateway/keys` | Create `{name, allowed_agents?, max_budget_usd?, max_wait_s?, rate_limit_rpm?}` → returns the secret once |
+| `PATCH /api/v1/gateway/keys/{id}` | Update `allowed_agents`, `max_budget_usd`, `max_wait_s`, `rate_limit_rpm`, `enabled` |
 | `DELETE /api/v1/gateway/keys/{id}` | Revoke a key (immediate `401`) |
 
 | Key field | Effect on `/v1/messages` and `/v1/chat/completions` |
@@ -52,7 +52,10 @@ guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gate
 | `allowed_agents` | Empty = all agents. Otherwise the key may only call listed agents: `GET /v1/models` is filtered to them, calls to any other agent return `403 permission_error` **before** any run/message is created, and `GET /v1/gateway/runs/{id}` hides runs of other agents (`403`). |
 | `max_budget_usd` | Per-call budget ceiling. Without a request budget the key ceiling becomes the run cap; a smaller `metadata.guildhouse.budget_usd` is honoured; a larger one is `403 permission_error`. |
 | `max_wait_s` | Wait ceiling (≤ 600). Clamps both the default wait and an explicit `metadata.guildhouse.wait_seconds`. |
+| `rate_limit_rpm` | Requests per minute (1–600) for model calls (`POST /v1/messages`, `POST /v1/chat/completions`) in a sliding 60 s window. Over the limit → `429 rate_limit_error` with `Retry-After: 60`, before any run is created. In-process and best-effort (resets on restart); `/v1/models`, run snapshots and the owner token are not limited. |
 | `enabled` | `false` → every request with the key gets `401` until resumed. |
+
+Each key also tracks `calls_total`: successfully submitted model calls (including queued, approval-gated or timed-out runs); rejected, rate-limited or invalid requests are not counted. It is returned by the management API and shown by `guild gateway keys`.
 
 For scoped keys the **verified key name is the caller**: `subject`/`origin_ref`/audit actor
 (`gateway:<name>`) use the key name and any self-declared `caller` header/metadata is ignored. Thread memory is
@@ -235,7 +238,7 @@ All gateway errors use the Anthropic error envelope:
 | 404 | `not_found_error` | unknown agent or run id |
 | 409 | `invalid_request_error` / `guildhouse_waiting_approval` / `guildhouse_cancelled` | paused agent / approval pending at deadline / run cancelled |
 | 413 | `request_too_large` | body > 256 KB |
-| 429 | `rate_limit_error` | too many failed authentication attempts |
+| 429 | `rate_limit_error` | too many failed authentication attempts, or a gateway key exceeded its `rate_limit_rpm` (`Retry-After: 60`) |
 | 502 | `api_error` | run failed or ended without a summary |
 | 504 | `guildhouse_timeout` | wait budget exhausted while the run was still working |
 
@@ -316,8 +319,9 @@ instead.
   it is not a vector store or shared team memory. For durable structured state across agents, use Topics
   (`topic_update`).
 - **Not token-by-token streaming.** Provider adapters are non-streaming; SSE events arrive after the run finishes.
-- **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget and wait
-  ceilings, and isolate thread namespaces, but there is no per-key rate limit (beyond the shared failed-auth
-  limiter), no per-key spend dashboard and no per-key model/provider routing.
+- **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget/wait
+  ceilings, a per-key request rate (in-process, resets on restart) and isolated thread namespaces, and count model
+  calls (`calls_total`), but there is no per-key spend dashboard, no per-key model/provider routing and no
+  distributed rate limiting.
 - **Single process.** One data directory belongs to one runtime; the gateway lives in the same process as the
   REST API and WebUI.

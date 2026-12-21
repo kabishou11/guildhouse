@@ -172,6 +172,7 @@ class GatewayPrincipal:
     allowed_agents: list[str] | None = None
     max_budget_usd: float | None = None
     max_wait_s: float | None = None
+    rate_limit_rpm: int | None = None
     is_owner: bool = True
 
     def allows_agent(self, agent_name: str) -> bool:
@@ -549,6 +550,8 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
             if thread_key:
                 msg = conn.execute("SELECT agent_id FROM messages WHERE id = ?", (out["message_id"],)).fetchone()
                 stash_thread_input(conn, msg["agent_id"], thread_key, out["run_id"], req.goal)
+            if principal.key_id:
+                conn.execute("UPDATE gateway_keys SET calls_total = calls_total + 1 WHERE id = ?", (principal.key_id,))
     except ServiceError as exc:
         raise map_service_error(exc) from exc
     state.runtime.wake()

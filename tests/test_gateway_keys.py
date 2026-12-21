@@ -237,3 +237,58 @@ async def test_gateway_key_limits_and_thread_namespaces():
             msg_o = state.db.fetchone("SELECT * FROM messages WHERE run_id = ?", (r.headers["x-guildhouse-run-id"],))
             check(msg_o["origin_ref"] == "shared", dict(msg_o))
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_key_rate_limit_and_calls_total():
+    scripts = {"gw-rl": _answer("Rate limited answer.")}
+    agents = [agent_spec("scout", "gw-rl")]
+    async with Env("gk3", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for bad in (0, 601, True, 1.5, "fast"):
+                rr = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "rl-bad", "rate_limit_rpm": bad})
+                check(rr.status_code == 400, f"rate_limit_rpm {bad!r} → {rr.status_code}")
+            r = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "limited", "allowed_agents": ["scout"], "rate_limit_rpm": 2})
+            check(r.status_code == 201, r.text)
+            created = r.json()
+            key_id, secret = created["id"], created["key"]
+            check(created["rate_limit_rpm"] == 2 and created["calls_total"] == 0, created)
+            hdr = {"x-api-key": secret}
+            msg = {"model": "agent:scout", "messages": [{"role": "user", "content": "Answer within the rate limit please."}]}
+            for i in range(2):
+                rr = await client.post("/v1/messages", headers=hdr, json=msg)
+                check(rr.status_code == 200, f"call {i} → {rr.status_code} {rr.text[:160]}")
+            listed = (await client.get("/api/v1/gateway/keys", headers=owner)).json()["keys"][0]
+            check(listed["calls_total"] == 2 and listed["rate_limit_rpm"] == 2, listed)
+
+            # the third call inside the minute is rejected in both API shapes and creates no run
+            before = state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"]
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 429 and rr.json()["error"]["type"] == "rate_limit_error", rr.text)
+            check("rate limit" in rr.json()["error"]["message"] and rr.headers.get("retry-after") == "60", (rr.text[:200], rr.headers.get("retry-after")))
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before, "rate-limited call created a run")
+            rr = await client.post("/v1/chat/completions", headers=hdr, json=msg)
+            check(rr.status_code == 429 and rr.json()["error"]["code"] == "rate_limit_error" and rr.headers.get("retry-after") == "60", rr.text)
+            # non-model routes are not counted or limited; the owner token is unaffected
+            rr = await client.get("/v1/models", headers=hdr)
+            check(rr.status_code == 200, rr.text)
+            rr = await client.post("/v1/messages", headers=owner, json=msg)
+            check(rr.status_code == 200, rr.text)
+            listed = (await client.get("/api/v1/gateway/keys", headers=owner)).json()["keys"][0]
+            check(listed["calls_total"] == 2, listed)
+
+            # raising the limit allows calls again; null clears the ceiling
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"rate_limit_rpm": 10})
+            check(rr.status_code == 200 and rr.json()["rate_limit_rpm"] == 10, rr.text)
+            rr = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(rr.status_code == 200, rr.text)
+            listed = (await client.get("/api/v1/gateway/keys", headers=owner)).json()["keys"][0]
+            check(listed["calls_total"] == 3, listed)
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"rate_limit_rpm": None})
+            check(rr.status_code == 200 and rr.json()["rate_limit_rpm"] is None, rr.text)
+            rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"rate_limit_rpm": 0})
+            check(rr.status_code == 400, rr.text)
+            check(state.service.audit_verify()["ok"], "audit chain broken")

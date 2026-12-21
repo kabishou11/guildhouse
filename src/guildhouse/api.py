@@ -17,6 +17,7 @@ from .channels import MAX_CHANNEL_EVENT_BODY
 from .config import ConfigError, is_loopback_host
 from .events import format_event
 from .gateway import GatewayError, OpenAIError
+from .gateway_keys import KeyRateLimiter
 from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .state import AppState
@@ -30,6 +31,7 @@ def _static_dir() -> Path:
 
 def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     limiter = LoginLimiter()
+    key_limiter = KeyRateLimiter()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -121,6 +123,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
                 allowed_agents=list(key_row["allowed_agents"] or []) or None,
                 max_budget_usd=key_row["max_budget_usd"],
                 max_wait_s=key_row["max_wait_s"],
+                rate_limit_rpm=key_row["rate_limit_rpm"],
                 is_owner=False,
             )
         limiter.fail(client)
@@ -130,6 +133,18 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             "invalid or missing API key; use Authorization: Bearer <owner token or gateway key> or x-api-key: <owner token or gateway key>",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    def enforce_key_rate(principal: gateway_mod.GatewayPrincipal, *, openai: bool = False) -> None:
+        if principal.is_owner or not principal.key_id or not principal.rate_limit_rpm:
+            return
+        if not key_limiter.allow(principal.key_id, principal.rate_limit_rpm):
+            error_cls = OpenAIError if openai else GatewayError
+            raise error_cls(
+                429,
+                "rate_limit_error",
+                f"gateway key {principal.caller!r} exceeded its rate limit ({principal.rate_limit_rpm} requests/minute)",
+                headers={"Retry-After": "60"},
+            )
 
     # ------------------------------------------------------------- public
     @app.get("/api/v1/health")
@@ -645,6 +660,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             thread_header=request.headers.get("x-guildhouse-thread"),
             caller_header=request.headers.get("x-guildhouse-caller"),
         )
+        enforce_key_rate(principal)
         out = gateway_mod.submit(state, req, principal)
         wait_s = gateway_mod.wait_seconds(state, req, principal)
         base_headers = {
@@ -683,6 +699,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
                 thread_header=request.headers.get("x-guildhouse-thread"),
                 caller_header=request.headers.get("x-guildhouse-caller"),
             )
+            enforce_key_rate(principal, openai=True)
             out = gateway_mod.submit(state, req, principal)
         except GatewayError as exc:
             raise OpenAIError(exc.status_code, exc.error_type, exc.message, extra=exc.extra, headers=exc.headers) from exc
