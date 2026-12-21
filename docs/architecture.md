@@ -129,12 +129,14 @@ reconciler. When all pending items have results, they are appended as `tool` mes
    - Atomic admission: `reserve_tree` (`spent + reserved + reserve ≤ cap`), insert `llm_calls(status='prepared')`, store `pending_call_id` — one transaction.
    - Call the provider **outside any transaction**. Provider error → release reservation, finalise `failed/provider_error`.
    - Settle transaction: release reservation, charge actual, insert usage row, append assistant message and pending tool items (`turns += 1`), append `assistant.message` (+ `budget.warn` at 80%). No tool calls → finalise `completed` in the same transaction.
-4. **Tool step** (every unresolved pending item, in order, in one write transaction):
+4. **Tool step** (approved / non-sensitive `list_files`/`read_file`/`search_text` calls are first executed in worker threads with a 10 s timeout, outside any transaction and off the event loop; then every unresolved pending item is processed in order in one short write transaction):
    - `delegate` → validate against charter/session/scope; find-or-create the child by `(parent_run_id, tool_call_id)`; emit `delegation.started` + child `run.created`; if the child is already terminal, resolve it immediately.
    - `send_message` → allowlist + args validation → insert queued message.
    - Regular tools → validate args; if approval is required, find-or-create the approval (`pending` ⇒ unresolved); execute; collect evidence; scan and wrap the output; record result.
    - After the loop: if any approval is pending → `waiting_approval`; else if any delegate is unresolved → `waiting_children`; else append tool messages, clear `pending`, persist, continue to step 3.
 5. **Finalise.** Compare-and-set on status (never overwrites terminal), write summary/error, append `run.finished`, audit; for root runs also update the session, answer the source message and record a reply message; index the report and reply in FTS.
+
+The scheduler filters eligibility in SQL (active agent, no busy root, live parent) and pages through queued runs with keyset pagination; paused agents or `max_parallel`-blocked children cannot starve later work behind a fixed `LIMIT`.
 
 The executor holds no asyncio primitive representing a suspended run. `waiting_*` states are plain rows; the
 reconciler (every 250 ms, plus wake-ups after commits) is the only thing that turns committed state back into work.

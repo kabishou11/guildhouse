@@ -13,8 +13,11 @@ import errno
 import os
 import re
 import stat
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+
+import regex as _regex
 
 from .policy import (
     IGNORED_DIRS,
@@ -32,6 +35,9 @@ MAX_SEARCH_FILE_BYTES = 512 * 1024
 MAX_SEARCH_FILES = 4000
 MAX_LIST_FILES = 3000
 MAX_HITS = 50
+MAX_SEARCH_SECONDS = 2.0
+MAX_SEARCH_TOTAL_BYTES = 32 * 1024 * 1024
+REGEX_LINE_TIMEOUT_S = 0.05
 
 
 class JailError(Exception):
@@ -232,23 +238,35 @@ def search_text(
     max_hits = max(1, min(int(max_hits), MAX_HITS))
     if regex:
         try:
-            pattern = re.compile(query)
-        except re.error as exc:
+            # The third-party `regex` engine supports per-call timeouts, which rules out
+            # runaway backtracking from model-supplied patterns (ReDoS).
+            pattern = _regex.compile(query)
+        except _regex.error as exc:
             raise PolicyError(f"invalid regular expression: {exc}") from exc
 
-        def matcher(line: str) -> re.Match[str] | None:
-            return pattern.search(line)
+        def matcher(line: str) -> _regex.Match | None:
+            try:
+                return pattern.search(line, timeout=REGEX_LINE_TIMEOUT_S)
+            except TimeoutError as exc:
+                raise PolicyError("regular expression timed out on a line — simplify the pattern") from exc
 
     else:
 
-        def matcher(line: str) -> re.Match[str] | None:
+        def matcher(line: str):
             return re.search(re.escape(query), line, flags=re.IGNORECASE)
 
     hits: list[dict] = []
     files_scanned = 0
     skipped_sensitive = 0
     truncated = False
+    time_limited = False
+    bytes_scanned = 0
+    started = time.monotonic()
     for rel, size in walk_files(root, allowed_paths, prefix=prefix, limit=MAX_SEARCH_FILES):
+        if time.monotonic() - started > MAX_SEARCH_SECONDS or bytes_scanned > MAX_SEARCH_TOTAL_BYTES:
+            truncated = True
+            time_limited = True
+            break
         if is_sensitive_path(rel):
             skipped_sensitive += 1
             continue
@@ -261,7 +279,12 @@ def search_text(
         if _looks_binary(data):
             continue
         files_scanned += 1
+        bytes_scanned += len(data)
         for lineno, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
+            if (lineno & 127) == 0 and time.monotonic() - started > MAX_SEARCH_SECONDS:
+                truncated = True
+                time_limited = True
+                break
             m = matcher(line)
             if m is None:
                 continue
@@ -282,4 +305,6 @@ def search_text(
         "files_scanned": files_scanned,
         "skipped_sensitive_files": skipped_sensitive,
         "truncated": truncated,
+        "time_limited": time_limited,
+        "bytes_scanned": bytes_scanned,
     }

@@ -98,7 +98,9 @@ def scope_is_subset(child_paths: list[str], parent_paths: list[str]) -> bool:
 
 def is_sensitive_path(rel: str) -> bool:
     rel = rel.lower().strip("/")
-    parts = rel.split("/")
+    parts = [part for part in rel.split("/") if part]
+    if not parts:
+        return False
     base = parts[-1]
     if base in SENSITIVE_BASENAMES or base == ".env" or base.startswith(".env."):
         return True
@@ -106,7 +108,13 @@ def is_sensitive_path(rel: str) -> bool:
         return True
     if any(base.endswith(suffix) for suffix in SENSITIVE_SUFFIXES):
         return True
-    return any(part in SENSITIVE_DIRS for part in parts[:-1])
+    # Check every component, including the basename: a file named `secrets` or
+    # `credentials`, or anything inside a directory named `.env`, is sensitive too.
+    if any(part in SENSITIVE_DIRS for part in parts):
+        return True
+    if any(part == ".env" or part.startswith(".env.") for part in parts[:-1]):
+        return True
+    return False
 
 
 def approval_requirement(tool_name: str, args: dict[str, Any]) -> dict[str, Any] | None:
@@ -151,8 +159,11 @@ class DelegatePolicy(BaseModel):
 
 
 class MessagingPolicy(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     allow: list[str] = Field(default_factory=list, max_length=12)
+    max_hops: int = Field(default=2, ge=0, le=5)
+    max_chain_messages: int = Field(default=4, ge=1, le=20)
+    inbound_budget_usd: float = Field(default=0.25, gt=0, le=50)
 
     @field_validator("allow")
     @classmethod

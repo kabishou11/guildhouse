@@ -1,9 +1,10 @@
 # Code review — v0.1.0 hardening
 
-Review date: **2026-12-21**, against commit `2d713a0` (v0.1.0). Scope: backend runtime, budget/ledger accounting,
-policy/jail, HTTP API and SSE, CLI, MCP server, WebUI and packaging. Method: two independent read-only review passes
-(one on security/concurrency/accounting, one on API/frontend/data/packaging) followed by maintainer triage and
-reproduction. Every finding listed as fixed below has a regression test in `tests/test_review_fixes.py` or an updated
+Review date: **2026-12-21**, against commit `2d713a0` (v0.1.0) with a follow-up pass against `87f1f38` (after the
+first hardening PR). Scope: backend runtime, budget/ledger accounting, policy/jail, HTTP API and SSE, CLI, MCP server,
+WebUI and packaging. Method: independent read-only review passes (security/concurrency/accounting and
+API/frontend/data/packaging) followed by a second adversarial security pass, maintainer triage and reproduction of
+every finding before fixing. Every finding listed as fixed below has a regression test in `tests/test_review_fixes.py` or an updated
 existing test; `uv run pytest -q` and `uv run guild prove` are the gate.
 
 Nothing in this document is a claim that v0.1.0 was production-grade: it was the first public release, and this pass
@@ -33,6 +34,11 @@ was the first adversarial look at it. Remaining limitations are listed at the en
 | R-18 | Low | Lifecycle | Token/config writes were in-place (not atomic); concurrent first starts could race tokens | Fixed |
 | R-19 | Low | Auth | Failed-login limiter map grew without bound | Fixed |
 | R-20 | Info | Portability | POSIX-only (`dir_fd`, `O_NOFOLLOW`, `fcntl`); Windows is unsupported | Documented |
+| R-21 | High | Budget isolation | Allowlisted cycles / self-messaging could spawn unbounded sessions, each with a fresh full charter cap (366 sessions in 1.2 s in a mock reproduction) | Fixed (self-message ban + chain hops/message limits + inbound session cap) |
+| R-22 | High | Availability | Filesystem tools and model-supplied regexes ran synchronously inside the SQLite write transaction on the event loop; catastrophic regex / large scans froze the control plane and cancel/approval paths | Fixed (worker-thread pre-execution outside the tx, `regex` per-line timeout, scan time/byte budget) |
+| R-23 | Medium | Fairness | Fixed `LIMIT 20` / `LIMIT 200` scheduler batches could be filled by paused recipients/agents, starving later work indefinitely | Fixed (eligibility filtered in SQL + keyset pagination; orphaned children cancelled explicitly) |
+| R-24 | Low | Sensitive paths | A file literally named `secrets` / `.secrets` / `credentials`, or files inside a `.env/` directory, were not treated as sensitive | Fixed (all path components checked) |
+| R-25 | Low | Lifecycle | First-start token creation could still race: a second process seeing an empty file replaced it, desynchronising processes | Fixed (wait for non-empty, never overwrite; clean failure if stuck empty) |
 
 ## Details
 
@@ -149,6 +155,83 @@ which materialises missing children idempotently on `(parent_run_id, tool_call_i
 - `LoginLimiter` prunes stale entries when the failure map grows past 4096 clients.
 - Platforms: path jail and data-dir lock rely on POSIX `dir_fd`, `O_NOFOLLOW`, `fcntl`; Windows is not supported.
 
+## Second pass (security & concurrency, reviewed at `87f1f38`)
+
+### R-21 — Unbounded agent↔agent message loop escaped budget isolation (High)
+
+**Reproduction.** `messaging.allow` allowed carrying the agent's own name, and nothing bounded cycles between two
+agents. Each dispatched message creates a new root run, session and `budget_trees` row with the recipient's full
+charter cap — an allowlisted self-loop produced 366 sessions and 730 model calls in 1.2 s on the mock provider. A
+prompt-injected agent could trigger this with ordinary allowlisted tool calls, bypassing every per-tree budget.
+
+**Fix (defence in depth).**
+1. **Self-messaging is rejected at charter validation** (mirrors the existing self-delegation ban) and re-checked in
+   the runtime.
+2. **Message chains are tracked.** Messages sent by agents carry `source_run_id`, `chain_id` and `chain_hop`; sessions
+   inherit `chain_id` / `chain_hop`. A human assignment starts a chain at hop 0.
+3. **Chain limits** live in `messaging`: `max_hops` (default 2, max 5), `max_chain_messages` (default 4, max 20). The
+   `send_message` tool is refused with `policy_denied` once forwarding would exceed either limit — the model is told
+   to finish and summarise instead of forwarding further.
+4. **Inbound session cap**: sessions created from agent messages are capped at
+   `min(recipient charter cap, messaging.inbound_budget_usd)` (default `$0.25`), so even a chain of the maximum
+   length has a bounded worst-case spend (default ≤ 4 × $0.25 per chain plus the human root tree).
+5. Self-addressing is blocked even if old data contains a stale allowlist entry.
+
+Tests: `test_self_messaging_is_rejected_at_charter_validation`, `test_message_chain_hop_and_count_limits`,
+`test_message_chain_count_limit`. Limits are editable in the charter form (shown when messaging is enabled) and
+documented in `docs/team-and-topics.md`.
+
+### R-22 — Tool I/O and regexes blocked the event loop and write lock (High)
+
+**Reproduction.** `_step_tools` opened `db.write()` and executed `read_file` / `search_text` / `list_files`
+synchronously on the asyncio loop. A model-supplied regex such as `(a+)+$` or `(a|aa)+$` against a short line
+backtracked for minutes; even non-regex search over 4,000 × 512 KB files held the single writer lock. API, SSE,
+cancel, approvals and the reconciler all stalled, and wall-time limits (checked only between turns) could not bound
+it.
+
+**Fix.**
+- Read-only filesystem tools are now **pre-computed in worker threads (`asyncio.to_thread`, 10 s wall timeout)** before
+  the write phase, from a read-only snapshot: args validated, scope/approval checked, then executed outside any
+  transaction and off the event loop. The write phase re-validates the run's status/attempt guard and commits the
+  results, evidence and events atomically; if the run was cancelled while the read was in flight, results are
+  discarded. Approvals still create/suspend in the write phase exactly as before.
+- Regex search uses the third-party `regex` engine with a **50 ms per-line timeout** (a timeout returns a
+  `policy_denied` error telling the model to simplify the pattern) plus overall **2 s / 32 MB** scan budgets. Literal
+  search is escaped and non-backtracking.
+- Test: `test_catastrophic_regex_is_bounded` (fails fast on `(a|aa)+$`), and
+  `test_read_tools_run_off_the_event_loop_and_outside_write_tx`, which holds a deliberately slow read for 350 ms and
+  asserts that acquiring the SQLite write lock and an event-loop tick each take < 150 ms.
+
+Residual: `write_artifact` validation/indexing remains in the write phase (contents capped at 256 KB, no external I/O).
+
+### R-23 — Scheduler head-of-line starvation (Medium)
+
+`_dispatch_messages` selected `LIMIT 20` queued messages without filtering paused recipients; `_start_eligible`
+selected `LIMIT 200` queued runs and filtered paused agents / busy roots in Python. Twenty messages for a paused
+agent could hide every later message, and 200 parked runs could hide all newer runs.
+
+**Fix.** Paused agents, busy root runs and dead parents are excluded **in SQL**; `_start_eligible` walks eligible rows
+with keyset pagination (`created_at, id`) until the worker capacity is filled or the queue is exhausted; orphaned
+children of finished parents are cancelled explicitly in reconcile. Tests:
+`test_scheduler_does_not_starve_behind_paused_messages_or_runs` (25 parked messages + 205 parked runs).
+
+### R-24 — Sensitive-path predicate gaps (Low)
+
+`secrets/` was only checked on directory components, so a file literally named `secrets`, `.secrets` or `credentials`
+(or files inside `.env/`) were readable without approval and searchable. `is_sensitive_path` now checks **every**
+component (including the basename) against sensitive directory names and `.env*` directory prefixes. Tests:
+`test_sensitive_predicate_covers_all_components`, `test_search_skips_file_literally_named_secrets`.
+Residual: the list remains pattern-based and fixed in code; a project-specific sensitive naming scheme still needs
+to live outside the workspace or be added in a fork (tracked for configurable policy).
+
+### R-25 — First-start token race (Low)
+
+After the first hardening pass (`O_CREAT | O_EXCL`), a second process could still observe an empty file created but
+not yet written by the first process, replace it, and leave the two processes with different tokens. `ensure_token`
+now waits briefly for a concurrent writer to finish (25 × 20 ms), never overwrites an existing token, and fails with
+an actionable error if the file stays empty. Tests: `test_token_file_race_does_not_replace_concurrent_writer`,
+`test_token_file_stuck_empty_fails_cleanly`.
+
 ## Remaining limitations (accepted for v0.1.x / tracked for v0.2)
 
 - **Events are not paginated in the UI** beyond the newest 2000; older events are only reachable via the API/SSE cursor
@@ -162,11 +245,16 @@ which materialises missing children idempotently on `(parent_run_id, tool_call_i
 - **Delegation chain allowlists are per-charter**: a child may delegate to roles in its own charter (bounded by
   `session.max_depth` and its own tools/budget), not only roles named in the root charter. This is intentional and
   documented in `docs/delegation.md`.
+- **Message chains are bounded, not free**: default limits are 2 hops / 4 agent messages / $0.25 inbound cap per
+  session. Workflows that legitimately need longer asynchronous agent-to-agent exchanges must raise the charter's
+  messaging limits deliberately (hard ceilings 5 hops / 20 messages / $50).
+- **Regex scanning is time-boxed per line** (50 ms) and per search (2 s / 32 MB); pathological but sub-timeout patterns
+  can still be slow, though they can no longer block the event loop or write lock.
 
 ## Verification
 
 ```sh
 uv run ruff check src tests
-uv run pytest -q          # 47 tests after this review
+uv run pytest -q          # 61 tests after both review passes
 uv run guild prove        # 12/12 invariants
 ```
