@@ -23,7 +23,7 @@ ledger. Every action lands in a hash-chained audit log.
 
 **CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
 
-[Website](https://www.kabishou.com/guildhouse/) · [Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--18-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[Website](https://www.kabishou.com/guildhouse/) · [Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--18-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Gateway](docs/gateway.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
@@ -164,6 +164,7 @@ The pytest suite (75 tests) adds unit, adapter, fault-injection, live-server SSE
 | **Team & Topics** | Reporting lines (one manager per agent, no cycles) and collaboration groups are explicit governance records. **Topics** are durable coordination records with one responsible agent, participants, a versioned brief (`summary`, `facts`, `next`, `limitations`), `waiting_on`, `result_ready`, evidence links and a contiguous causal activity log. Agents update them through `topic_update` (responsible: brief/waiting/result; participant: note). See [docs/team-and-topics.md](docs/team-and-topics.md). |
 | **Automations** | **Schedules** (cron + timezone) fire one idempotent occurrence message per slot (`schedule:<id>:<scheduled_at>`), coalesce missed runs and never duplicate on crash. **Triggers** turn signed webhooks (HMAC-SHA256, conditions, delivery-id dedupe, one-shot) and polled GitHub pull requests / workflow runs into durable messages; GitHub triggers baseline existing items on first poll. See [docs/automations.md](docs/automations.md). |
 | **Channels** | Governed external conversations: Connection (mock / Slack / Feishu / signed webhook bridge) → Conversation **Candidates** → **Memberships** (agent, purpose, role, guidance, trigger/reply/outbound policies, trust domain; new memberships start paused) → Inbox → normal root run → Outbox. External bodies arrive as untrusted envelopes; only final answers are delivered (reply-only unless proactive is granted); outbox delivery uses leases, 3 retries and manual retry. See [docs/channels.md](docs/channels.md). |
+| **Gateway ingress** | Harness-independent persistent subagents as a model endpoint: `POST /v1/messages` accepts Anthropic Messages requests with `model="agent:<name>"`, turns them into a durable message + governed root run, and returns the final summary (non-streaming or Anthropic SSE). `GET /v1/models` lists agents; `GET /v1/gateway/runs/{id}` collects async or approval-delayed results. Caller `system`/`tools` are ignored — the charter and its read-only tools govern. See [docs/gateway.md](docs/gateway.md). |
 
 ### Execution & crash semantics
 
@@ -292,6 +293,13 @@ default, optional wait), `guildhouse_get_run`, `guildhouse_search`, `guildhouse_
 deliberately not an MCP tool** — a model must not be able to approve its own sensitive-file access. Details:
 [docs/mcp.md](docs/mcp.md).
 
+**Gateway ingress (Anthropic Messages).** Any harness or SDK that speaks the Anthropic Messages API can call a
+persistent agent as a model: point it at `http://127.0.0.1:8787` with the owner token and `model="agent:<name>"`.
+`POST /v1/messages` creates a durable gateway-origin message and root run, waits for the final summary (or streams
+it as Anthropic SSE), and returns pending-approval or timeout states as structured errors carrying a run id that
+`GET /v1/gateway/runs/{id}` collects. Caller system prompts and tool definitions are ignored by design — the
+charter is the system prompt and only its governed read-only tools exist. Details: [docs/gateway.md](docs/gateway.md).
+
 ---
 
 ## More screenshots
@@ -338,6 +346,6 @@ importing Codex/Claude thread history, and a PyPI release.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
 - **License:** [MITNC-1.0](LICENSE) (MIT + NO CLAUDE, SPDX `LicenseRef-MITNC-1.0`). MIT-style permissions for everyone except Anthropic, PBC and its affiliates; independent developers and companies can self-host, embed, modify and offer it as a service. See `LICENSE` for the exact exclusion and flow-down terms. Artifacts of v0.1.0 published before 2026-12-21 remain under Apache-2.0; `main` and later releases are MITNC-1.0.
 - **Website:** [kabishou11.github.io/guildhouse](https://www.kabishou.com/guildhouse/) · **Launch kit:** [docs/launch-kit.md](docs/launch-kit.md)
-- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
+- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Gateway](docs/gateway.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.2.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

@@ -11,10 +11,12 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from . import __version__
+from . import gateway as gateway_mod
 from .automations import MAX_WEBHOOK_BODY, WebhookAuthError
 from .channels import MAX_CHANNEL_EVENT_BODY
 from .config import ConfigError, is_loopback_host
 from .events import format_event
+from .gateway import GatewayError
 from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .state import AppState
@@ -53,7 +55,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         response = await call_next(request)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/") or request.url.path.startswith("/v1/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -69,6 +71,11 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             code, status = "error", 400
         return JSONResponse({"error": {"code": code, "message": str(exc)}}, status_code=status)
 
+    @app.exception_handler(GatewayError)
+    async def gateway_error_handler(_request: Request, exc: GatewayError):
+        headers = dict(exc.headers)
+        return JSONResponse(exc.payload(), status_code=exc.status_code, headers=headers)
+
     def require_auth(request: Request) -> None:
         client = request.client.host if request.client else "local"
         if limiter.blocked(client):
@@ -81,6 +88,30 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         limiter.reset(client)
 
     auth = Depends(require_auth)
+
+    def gateway_api_key(request: Request) -> str | None:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            value = header[7:].strip()
+            if value:
+                return value
+        key = request.headers.get("x-api-key")
+        return key.strip() if key else None
+
+    def require_gateway_auth(request: Request) -> None:
+        """The Anthropic Messages ingress accepts the owner token as Bearer or x-api-key."""
+        client = request.client.host if request.client else "local"
+        if limiter.blocked(client):
+            raise GatewayError(429, "rate_limit_error", "too many failed authentication attempts; wait a minute")
+        if not token_matches(state.config.token, gateway_api_key(request)):
+            limiter.fail(client)
+            raise GatewayError(
+                401,
+                "authentication_error",
+                "invalid or missing API key; use Authorization: Bearer <owner token> or x-api-key: <owner token>",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        limiter.reset(client)
 
     # ------------------------------------------------------------- public
     @app.get("/api/v1/health")
@@ -557,12 +588,61 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     async def remove_topic_link(topic_id: str, link_id: int):
         return state.topics.remove_link(topic_id, link_id)
 
+    # -------------------------------------------------------------- gateway
+    # Harness-independent persistent subagents as a model endpoint. The Anthropic
+    # Messages shape lets any SDK/harness call `agent:<name>`; runs stay governed.
+    @app.get("/v1/models")
+    async def gateway_models(request: Request):
+        require_gateway_auth(request)
+        return gateway_mod.models_payload(state)
+
+    @app.post("/v1/messages")
+    async def gateway_messages(request: Request):
+        require_gateway_auth(request)
+        raw = await request.body()
+        if len(raw) > gateway_mod.MAX_GATEWAY_BODY:
+            raise GatewayError(413, "request_too_large", f"request body exceeds {gateway_mod.MAX_GATEWAY_BODY} bytes")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GatewayError(400, "invalid_request_error", "request body must be valid JSON") from exc
+        req = gateway_mod.parse_request(
+            payload,
+            thread_header=request.headers.get("x-guildhouse-thread"),
+            caller_header=request.headers.get("x-guildhouse-caller"),
+        )
+        out = gateway_mod.submit(state, req)
+        wait_s = gateway_mod.wait_seconds(state, req)
+        base_headers = {
+            "X-Guildhouse-Run-Id": out["run_id"],
+            "X-Guildhouse-Session-Id": out["session_id"],
+            "X-Guildhouse-Agent": req.agent_ref,
+        }
+        if req.thread_id and req.thread_id.isascii():
+            base_headers["X-Guildhouse-Thread"] = req.thread_id
+        if req.stream:
+            stream = gateway_mod.stream_events(state, out, req, wait_s)
+            return StreamingResponse(
+                stream,
+                media_type="text/event-stream",
+                headers={**base_headers, "Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        snap, err = await gateway_mod.wait_for_run(state, out, wait_s)
+        if err is not None:
+            raise GatewayError(err.status_code, err.error_type, err.message, extra=err.extra, headers={**base_headers, **err.headers})
+        return JSONResponse(gateway_mod.message_response(snap, req), headers=base_headers)
+
+    @app.get("/v1/gateway/runs/{run_id}")
+    async def gateway_run(run_id: str, request: Request):
+        require_gateway_auth(request)
+        return await asyncio.to_thread(gateway_mod.snapshot, state, run_id)
+
     # --------------------------------------------------------------- static
     static = _static_dir()
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str):
-        if full_path.startswith("api/"):
+        if full_path.startswith("api/") or full_path.startswith("v1/"):
             return JSONResponse({"error": {"code": "not_found", "message": "unknown API route"}}, status_code=404)
         index = static / "index.html"
         if not index.exists():

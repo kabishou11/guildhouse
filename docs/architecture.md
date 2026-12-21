@@ -47,8 +47,9 @@ flowchart LR
 | `automations.py` | Cron math, idempotent occurrence messages, schedules & triggers CRUD, HMAC webhook verification, condition/template engine, GitHub payload filtering and poll bookkeeping |
 | `channels.py` | Channel connections, addresses, candidates, memberships; provider adapters (mock, signed webhook, Slack Events/chat.postMessage, Feishu events/IM); inbox ingest pipeline; outbox lease/retry worker; final-answer handoff |
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
+| `gateway.py` | Anthropic Messages-compatible ingress (`POST /v1/messages`, `GET /v1/models`, `GET /v1/gateway/runs/{id}`): message flattening, gateway-origin durable assignment, wait/approval polling, error envelope and SSE response shaping |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
-| `api.py` / `security.py` | REST + SSE, auth, Origin enforcement, headers, rate limiter |
+| `api.py` / `security.py` | REST + SSE + `/v1` gateway ingress (Bearer or `x-api-key` owner token), auth, Origin enforcement, headers, rate limiter |
 | `cli.py` / `mcp_server.py` | Typer CLI (`agent`, `team`, `topic`, `schedule`, `trigger`, `run`, `approvals`, `msg`, `audit`, `search`, `usage`); MCP stdio server (optional extra) |
 | `demo.py` / `prove.py` | Seeded offline demo; 18 invariant scenarios |
 

@@ -1,0 +1,207 @@
+# Gateway ingress — persistent subagents as a model endpoint
+
+Guildhouse is a **gateway layer** for harness-independent subagents. Agents live in Guildhouse as durable
+identities with versioned charters, inboxes, budgets, approvals and audit receipts — not inside a caller's
+harness (Claude Code, Codex, Cursor, a script, another agent). Any Anthropic-Messages-compatible client can call
+one as if it were a model:
+
+```text
+POST /v1/messages   model = "agent:<name>"   → durable message + root run → assistant message
+GET  /v1/models                              → the agents, as an Anthropic model catalogue
+GET  /v1/gateway/runs/{run_id}               → structured status / result for polling
+```
+
+The request goes through the exact same path as `POST /api/v1/agents/{ref}/assign`: charter validation, tree
+budget reservation, read-only tools, sensitive-read approvals, crash-safe checkpoints, hash-chained audit. The
+gateway only adds a provider-shaped front door and a way to collect the final summary.
+
+## Authentication
+
+Every `/v1/*` route needs the owner token (the same token the WebUI, CLI and MCP client use):
+
+- `Authorization: Bearer <token>` (Anthropic SDK `auth_token` / most harnesses), or
+- `x-api-key: <token>` (Anthropic SDK `api_key`).
+
+Failed attempts share the owner-token rate limiter. There is no anonymous access and no `/v1/*` fall-through to
+the WebUI. `GET /v1/health` is not part of the gateway; use `GET /api/v1/health` (public) for liveness.
+
+## Request mapping
+
+| Messages API field | What Guildhouse does |
+|---|---|
+| `model` | Required. `agent:<name>` (or agent id) selects the persistent agent. Anything else is a `400`. |
+| `messages` | Required. Flattened into one bounded brief (`8–8000` chars): text blocks as-is, `tool_use` / `tool_result` blocks become compact `[tool_use name] {...}` / `[tool_result] ...` lines, `thinking` blocks are dropped. A single user turn is sent as-is; multiple turns become `user:` / `assistant:` transcripts. |
+| `system` | **Ignored.** The agent's charter is its system prompt; caller-supplied system prompts are not forwarded. |
+| `tools`, `tool_choice` | **Ignored.** The subagent uses only its charter's governed, read-only tools and never emits `tool_use`. |
+| `stream` | `true` returns Anthropic SSE events (see below). Default `false`. |
+| `max_tokens`, `temperature`, … | Ignored; the charter's budget (`max_output_tokens`, `max_turns`, `max_cost_usd`) governs the run. |
+| `metadata.thread_id` (or header `X-Guildhouse-Thread`) | Recorded as the message's `origin_ref` and echoed in the `X-Guildhouse-Thread` response header (ASCII only). It is correlation metadata, not cross-call model memory. |
+| `metadata.guildhouse.caller` (or header `X-Guildhouse-Caller`) | Self-declared label used in the message subject (`Gateway · <caller>`) and audit entry. Sanitized, ≤ 60 chars. Not an authentication boundary. |
+| `metadata.guildhouse.budget_usd` | Optional per-run budget cap; must be positive and ≤ the agent's charter cap. |
+| `metadata.guildhouse.wait_seconds` | Optional wait budget override, `0–600`. Default: `GUILDHOUSE_GATEWAY_WAIT_S` (120 s). |
+
+Hard limits: request body ≤ 256 KB, ≤ 80 messages, flattened text ≤ 8000 chars, `thread_id` ≤ 120 chars.
+
+## Response
+
+Non-streaming success (`200`):
+
+```json
+{
+  "id": "msg_…",
+  "type": "message",
+  "role": "assistant",
+  "model": "agent:scout",
+  "content": [{"type": "text", "text": "Scout answered via gateway."}],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {"input_tokens": 412, "output_tokens": 87}
+}
+```
+
+- `id` is the durable root message id; `model` echoes the requested `agent:<name>`.
+- `usage` sums the session's `usage_ledger` rows (root plus any delegated children).
+- `stop_reason` is `end_turn` for `completed` runs and `max_tokens` for `partial` runs that still produced a
+  summary.
+- Response headers: `X-Guildhouse-Run-Id`, `X-Guildhouse-Session-Id`, `X-Guildhouse-Agent`, and
+  `X-Guildhouse-Thread` when an ASCII thread id was supplied. Keep the run id: it is how you poll, inspect or
+  cancel the run in Guildhouse (`/api/v1/runs/{id}`, WebUI, CLI).
+
+### Streaming (`stream: true`)
+
+`Content-Type: text/event-stream`. Guildhouse's provider adapters are non-streaming, so the gateway streams the
+final answer once the run finishes (not token-by-token). Event sequence:
+
+```text
+event: ping                (while the run is queued / running / waiting, every 10 s)
+event: message_start
+event: content_block_start
+event: content_block_delta (one or more text_delta chunks)
+event: content_block_stop
+event: message_delta       (stop_reason + output_tokens)
+event: message_stop
+```
+
+If the run fails, is cancelled, times out, or needs approval beyond the wait budget, the stream ends with a single
+`event: error` carrying the same error envelope as non-streaming errors. The run id is available immediately in
+the `X-Guildhouse-Run-Id` response header.
+
+## Waiting, approvals and polling
+
+The gateway waits up to the wait budget for the root run to become terminal. If the run reaches
+`waiting_approval` (a sensitive file read), **keep the wait open**: a human can approve in the WebUI or CLI while
+the request is waiting, and the call returns the final answer once the run resumes.
+
+If the wait budget runs out:
+
+| Run state at the deadline | Status | `error.type` | Extra fields |
+|---|---|---|---|
+| `waiting_approval` | `409` | `guildhouse_waiting_approval` | `run_id`, `session_id`, `pending_approvals[{id, tool, summary}]` |
+| still `queued` / `running` / `waiting_children` | `504` | `guildhouse_timeout` | `run_id`, `session_id` |
+
+Both carry `X-Guildhouse-Run-Id` / `X-Guildhouse-Status` headers. **Do not resend the request** — a resend creates
+a new run that will ask for approval again. Approve the pending request, then collect the result:
+
+```sh
+curl -H "x-api-key: $TOKEN" http://127.0.0.1:8787/v1/gateway/runs/run_…
+```
+
+`GET /v1/gateway/runs/{run_id}` returns:
+
+```json
+{
+  "object": "guildhouse.gateway_run",
+  "run_id": "run_…", "session_id": "ses_…", "agent": "reader",
+  "status": "completed", "summary": "…", "error": null, "termination_reason": null,
+  "message_id": "msg_…", "cost_usd": 0.004,
+  "pending_approvals": [],
+  "artifacts": [{"id": "art_…", "name": "review.md", "mime": "text/markdown", "size_bytes": 1234}],
+  "usage": {"input_tokens": 412, "output_tokens": 87, "cache_read_input_tokens": 0}
+}
+```
+
+Set `metadata.guildhouse.wait_seconds: 0` for async submission: you get the error envelope with `run_id`
+immediately and can poll the same endpoint (or use MCP `guildhouse_get_run`).
+
+Each agent handles **one root run at a time**; concurrent gateway calls to the same agent queue durably behind
+the active run and start in order. Use different agents (or delegated children) for parallelism.
+
+## Errors
+
+All gateway errors use the Anthropic error envelope:
+
+```json
+{"type": "error", "error": {"type": "invalid_request_error", "message": "…", "run_id": "run_…"}}
+```
+
+| HTTP | `error.type` | When |
+|---|---|---|
+| 400 | `invalid_request_error` | malformed JSON, bad model name, empty/too-long/unsupported messages, invalid metadata, budget above charter cap, agent paused |
+| 401 | `authentication_error` | missing/wrong token |
+| 404 | `not_found_error` | unknown agent or run id |
+| 409 | `invalid_request_error` / `guildhouse_waiting_approval` / `guildhouse_cancelled` | paused agent / approval pending at deadline / run cancelled |
+| 413 | `request_too_large` | body > 256 KB |
+| 429 | `rate_limit_error` | too many failed authentication attempts |
+| 502 | `api_error` | run failed or ended without a summary |
+| 504 | `guildhouse_timeout` | wait budget exhausted while the run was still working |
+
+A client disconnect does **not** cancel the run: the durable message and root run continue, and the result stays
+available under the run id (streaming clients already have it in the `X-Guildhouse-Run-Id` header).
+
+## Examples
+
+```sh
+TOKEN=$(cat ~/.guildhouse/token)
+
+# non-streaming
+curl -s http://127.0.0.1:8787/v1/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "content-type: application/json" \
+  -H "x-guildhouse-caller: my-script" \
+  -d '{"model":"agent:scout","max_tokens":256,
+       "messages":[{"role":"user","content":"Summarise src/queue.py and cite line numbers."}]}'
+
+# streaming
+curl -N http://127.0.0.1:8787/v1/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "content-type: application/json" \
+  -d '{"model":"agent:scout","stream":true,
+       "messages":[{"role":"user","content":"Summarise src/queue.py and cite line numbers."}]}'
+
+# model catalogue
+curl -s http://127.0.0.1:8787/v1/models -H "x-api-key: $TOKEN"
+```
+
+Anthropic Python SDK:
+
+```python
+import anthropic
+
+client = anthropic.Anthropic(base_url="http://127.0.0.1:8787", api_key=TOKEN)
+message = client.messages.create(
+    model="agent:scout",
+    max_tokens=256,
+    messages=[{"role": "user", "content": "Summarise src/queue.py and cite line numbers."}],
+    metadata={"guildhouse": {"thread_id": "release-42", "caller": "release-bot", "wait_seconds": 60}},
+)
+print(message.content[0].text)
+```
+
+Coding harnesses that accept `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) can point at
+`http://127.0.0.1:8787` and use `agent:<name>` as the model. Be aware that the harness's own system prompt and
+tool definitions are ignored by design: the subagent answers in text under its charter and never runs the
+harness's tools. For tool-aware delegation from Claude Code / Codex / Cursor, use the [MCP server](mcp.md)
+instead.
+
+## What the gateway is not (yet)
+
+- **Not a general model replacement.** It does not emit `tool_use` or follow a caller's `system` prompt; it is a
+  governed subagent call, not a drop-in LLM.
+- **No cross-call model memory.** Persistence covers identity, charter, inbox, budgets, audit and Topics.
+  `thread_id` is recorded for correlation; if you want durable shared state across calls, give the agent the
+  `topic_update` tool and a Topic (or pass the relevant history in `messages`).
+- **Not token-by-token streaming.** Provider adapters are non-streaming; SSE events arrive after the run finishes.
+- **Single owner identity.** `caller` is a label, not an authenticated principal; multi-tenant callers are out of
+  scope for now.
+- **Single process.** One data directory belongs to one runtime; the gateway lives in the same process as the
+  REST API and WebUI.
