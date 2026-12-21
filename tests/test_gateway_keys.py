@@ -292,3 +292,62 @@ async def test_gateway_key_rate_limit_and_calls_total():
             rr = await client.patch(f"/api/v1/gateway/keys/{key_id}", headers=owner, json={"rate_limit_rpm": 0})
             check(rr.status_code == 400, rr.text)
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_call_log_and_spend():
+    scripts = {"gw-calls": _answer("Call logged.")}
+    agents = [agent_spec("scout", "gw-calls"), agent_spec("other", "gw-calls")]
+    async with Env("gk4", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "analytics", "allowed_agents": ["scout"]})
+            check(r.status_code == 201 and r.json()["spend_usd"] == 0.0, r.text)
+            key_id, secret = r.json()["id"], r.json()["key"]
+            hdr = {"x-api-key": secret}
+
+            r = await client.post("/v1/messages", headers=hdr, json={"model": "agent:scout", "messages": [{"role": "user", "content": "First call through the analytics key."}]})
+            check(r.status_code == 200, r.text)
+            run_a = r.headers["x-guildhouse-run-id"]
+            r = await client.post(
+                "/v1/messages",
+                headers={**owner, "x-guildhouse-caller": "owner-cli"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Second call from the owner CLI."}]},
+            )
+            check(r.status_code == 200, r.text)
+            run_o = r.headers["x-guildhouse-run-id"]
+
+            # forbidden and invalid calls are never logged
+            rr = await client.post("/v1/messages", headers=hdr, json={"model": "agent:other", "messages": [{"role": "user", "content": "Forbidden call must not be logged."}]})
+            check(rr.status_code == 403, rr.status_code)
+            rr = await client.post("/v1/messages", headers=hdr, json={"model": "agent:scout", "messages": [{"role": "user", "content": "x"}]})
+            check(rr.status_code == 400, rr.status_code)
+
+            calls = (await client.get("/api/v1/gateway/calls", headers=owner)).json()["calls"]
+            check(len(calls) == 2, calls)
+            newest, oldest = calls
+            check(newest["run_id"] == run_o and newest["key_id"] is None and newest["key_name"] is None and newest["caller"] == "owner-cli", newest)
+            check(oldest["run_id"] == run_a and oldest["key_id"] == key_id and oldest["key_name"] == "analytics" and oldest["caller"] == "analytics", oldest)
+            check(oldest["agent"] == "scout" and oldest["run_status"] == "completed" and oldest["cost_usd"] > 0, oldest)
+
+            # per-key spend equals the tree cost of its calls; calls_total counts submissions
+            keys = (await client.get("/api/v1/gateway/keys", headers=owner)).json()["keys"]
+            k = keys[0]
+            check(k["calls_total"] == 1 and abs(k["spend_usd"] - oldest["cost_usd"]) < 1e-9, k)
+
+            # filter by key name or id; unknown filter is empty
+            f1 = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": "analytics"})).json()["calls"]
+            f2 = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": key_id})).json()["calls"]
+            f3 = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": "nope"})).json()["calls"]
+            check([c["run_id"] for c in f1] == [run_a] and [c["run_id"] for c in f2] == [run_a] and f3 == [], (f1, f2, f3))
+            rr = await client.get("/api/v1/gateway/calls", headers=hdr)
+            check(rr.status_code == 401, rr.status_code)
+
+            # deleting the key keeps history with the key-name snapshot (key_id becomes null)
+            rr = await client.delete(f"/api/v1/gateway/keys/{key_id}", headers=owner)
+            check(rr.status_code == 200, rr.text)
+            history = (await client.get("/api/v1/gateway/calls", headers=owner, params={"key": "analytics"})).json()["calls"]
+            check(len(history) == 1 and history[0]["key_id"] is None and history[0]["key_name"] == "analytics" and history[0]["run_id"] == run_a, history)
+            check(state.service.audit_verify()["ok"], "audit chain broken")

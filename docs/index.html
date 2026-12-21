@@ -6,13 +6,13 @@
 <title>Guildhouse — governed runtime for long-lived AI agent teams</title>
 <meta name="description" content="Guildhouse is a self-hosted, MITNC-1.0 runtime for AI agent teams: versioned charters, bounded fresh-context delegation, hard budgets, human approvals, hash-chained receipts, topics, schedules, triggers and governed Slack / Feishu / webhook channels.">
 <meta property="og:title" content="Guildhouse — long-lived agents. Bounded delegation. Receipts for everything.">
-<meta property="og:description" content="A self-hosted governed runtime for long-lived AI agent teams. 18 deterministic proofs, 84 tests, MITNC-1.0.">
+<meta property="og:description" content="A self-hosted governed runtime for long-lived AI agent teams. 18 deterministic proofs, 85 tests, MITNC-1.0.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://www.kabishou.com/guildhouse/">
 <meta property="og:image" content="https://www.kabishou.com/guildhouse/assets/screenshot-overview.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Guildhouse — governed runtime for long-lived AI agent teams">
-<meta name="twitter:description" content="Self-hosted MITNC-1.0 runtime: versioned charters, bounded fresh-context delegation, hard budgets, approvals, crash-safe receipts. 18/18 proofs, 84 tests.">
+<meta name="twitter:description" content="Self-hosted MITNC-1.0 runtime: versioned charters, bounded fresh-context delegation, hard budgets, approvals, crash-safe receipts. 18/18 proofs, 85 tests.">
 <meta name="twitter:image" content="https://www.kabishou.com/guildhouse/assets/screenshot-overview.png">
 <link rel="canonical" href="https://www.kabishou.com/guildhouse/">
 <link rel="icon" type="image/png" href="assets/logo.png">
@@ -310,7 +310,7 @@
 
     <div class="stats">
       <div class="stat"><div class="n">18/18</div><div class="l">prove invariants</div></div>
-      <div class="stat"><div class="n">84</div><div class="l">pytest tests</div></div>
+      <div class="stat"><div class="n">85</div><div class="l">pytest tests</div></div>
       <div class="stat"><div class="n">24/25</div><div class="l">review findings fixed*</div></div>
       <div class="stat"><div class="n">7</div><div class="l">built-in agent tools</div></div>
       <div class="stat"><div class="n">0</div><div class="l">API keys for demo</div></div>
@@ -367,7 +367,7 @@
 <span class="ok">✓</span> webhook_trigger_security bad HMAC 401; unmatched ignored; delivery deduped; one-shot 409
 <span class="ok">✓</span> github_trigger_baseline  first poll baselined existing PRs; new + updated PRs fired once
 <span class="ok">✓</span> channel_roundtrip        candidate → paused membership → mention queued → wrapped/flagged run → reply
-<span class="hl">18/18 invariants hold</span>  <span class="dim">· 84 pytest tests · 25-finding code review published</span></pre>
+<span class="hl">18/18 invariants hold</span>  <span class="dim">· 85 pytest tests · 25-finding code review published</span></pre>
       </div>
       <p class="sub" style="margin-top:14px;font-size:13px">* 24 of 25 findings fixed with regression tests; 1 is a documented POSIX-only platform limitation. Raw output: <a href="https://github.com/kabishou11/guildhouse/blob/main/docs/evidence/prove.txt">docs/evidence/prove.txt</a>. Review: <a href="https://github.com/kabishou11/guildhouse/blob/main/docs/CODE_REVIEW.md">docs/CODE_REVIEW.md</a>.</p>
     </div>
@@ -485,7 +485,7 @@
             <tr><td>Defaults</td><td>Its audit documents <code>danger-full-access</code> with approval policy <code>never</code></td><td class="us"><strong>Read-only tools only</strong>; sensitive reads require a single-use human approval</td></tr>
             <tr><td>Control-plane auth</td><td>Its audit documents an unauthenticated control plane, wildcard CORS, F-01 Deferred</td><td class="us"><strong>Bearer token on every route</strong>, loopback bind, same-origin checks, no wildcard CORS</td></tr>
             <tr><td>Crash semantics</td><td>Not in the documented durability model at that commit</td><td class="us"><code>outcome_unknown</code> charged once, never silently retried; committed steps idempotent</td></tr>
-            <tr><td>Proof</td><td>Not in the repository at that commit</td><td class="us"><strong>18 deterministic invariants</strong>, 84 tests, 25-finding review published</td></tr>
+            <tr><td>Proof</td><td>Not in the repository at that commit</td><td class="us"><strong>18 deterministic invariants</strong>, 85 tests, 25-finding review published</td></tr>
           </tbody>
         </table>
       </div>

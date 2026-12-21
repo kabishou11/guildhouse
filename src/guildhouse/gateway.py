@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from .gateway_keys import record_gateway_call
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .untrusted import wrap_untrusted
 from .util import jdump, make_id, now_iso, truncate
@@ -547,9 +548,19 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
                 origin_ref=thread_key or req.caller,
                 actor=actor,
             )
+            agent_id = conn.execute("SELECT agent_id FROM messages WHERE id = ?", (out["message_id"],)).fetchone()["agent_id"]
             if thread_key:
-                msg = conn.execute("SELECT agent_id FROM messages WHERE id = ?", (out["message_id"],)).fetchone()
-                stash_thread_input(conn, msg["agent_id"], thread_key, out["run_id"], req.goal)
+                stash_thread_input(conn, agent_id, thread_key, out["run_id"], req.goal)
+            record_gateway_call(
+                conn,
+                key_id=principal.key_id,
+                key_name=principal.caller if not principal.is_owner else "",
+                caller=req.caller,
+                agent_id=agent_id,
+                run_id=out["run_id"],
+                session_id=out["session_id"],
+                thread_key=thread_key,
+            )
             if principal.key_id:
                 conn.execute("UPDATE gateway_keys SET calls_total = calls_total + 1 WHERE id = ?", (principal.key_id,))
     except ServiceError as exc:

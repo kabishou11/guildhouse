@@ -55,7 +55,26 @@ guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gate
 | `rate_limit_rpm` | Requests per minute (1–600) for model calls (`POST /v1/messages`, `POST /v1/chat/completions`) in a sliding 60 s window. Over the limit → `429 rate_limit_error` with `Retry-After: 60`, before any run is created. In-process and best-effort (resets on restart); `/v1/models`, run snapshots and the owner token are not limited. |
 | `enabled` | `false` → every request with the key gets `401` until resumed. |
 
-Each key also tracks `calls_total`: successfully submitted model calls (including queued, approval-gated or timed-out runs); rejected, rate-limited or invalid requests are not counted. It is returned by the management API and shown by `guild gateway keys`.
+Each key also tracks `calls_total` and `spend_usd`: successfully submitted model calls (including queued, approval-gated or timed-out runs); rejected, rate-limited or invalid requests are not counted. `spend_usd` sums the **tree cost** of that key's calls (root run plus delegated children, from the run ledger). Both are returned by the management API and shown by `guild gateway keys`.
+
+### Call log & spend
+
+Every submitted gateway call — scoped key **or** owner token — is recorded in `gateway_calls` (schema v9) inside the
+assignment transaction: key id + key-name snapshot, caller label, agent, run/session ids, thread key and time. No
+prompt or response content is stored there (use the run/audit APIs for that). Forbidden, invalid and rate-limited
+requests are not recorded.
+
+```sh
+guild --data ~/.guildhouse gateway calls [--key analytics] [--limit 30]
+curl -s -H "Authorization: Bearer $OWNER_TOKEN" \
+  "http://127.0.0.1:8787/api/v1/gateway/calls?key=analytics&limit=50"
+```
+
+`GET /api/v1/gateway/calls` (owner token only) returns:
+`id, key_id, key_name, caller, agent, agent_id, run_id, session_id, thread_key, run_status, termination_reason, cost_usd, created_at`.
+`key` filters by key name or id (owner-token calls have `key_id: null`, `key_name: null`). Deleting a key keeps the
+history with `key_id` set to `null` and the `key_name` snapshot intact; `spend_usd` on keys is computed from the same
+call log.
 
 For scoped keys the **verified key name is the caller**: `subject`/`origin_ref`/audit actor
 (`gateway:<name>`) use the key name and any self-declared `caller` header/metadata is ignored. Thread memory is
