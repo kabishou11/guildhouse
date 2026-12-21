@@ -163,6 +163,21 @@ class GatewayRequest:
     api: str = "anthropic"
 
 
+@dataclass
+class GatewayPrincipal:
+    """Authenticated caller of the /v1 ingress: the owner token or a scoped gateway key."""
+
+    caller: str = ""
+    key_id: str | None = None
+    allowed_agents: list[str] | None = None
+    max_budget_usd: float | None = None
+    max_wait_s: float | None = None
+    is_owner: bool = True
+
+    def allows_agent(self, agent_name: str) -> bool:
+        return not self.allowed_agents or agent_name in self.allowed_agents
+
+
 def _clean_label(value: Any, name: str, *, limit: int) -> str | None:
     if value is None:
         return None
@@ -411,13 +426,14 @@ def compose_goal(memory: str, current: str) -> str:
     room = MAX_GOAL_CHARS - len(current) - len(header) - len(footer)
     if room < 300:
         return current
-    chunk = memory[-min(len(memory), MAX_THREAD_CHARS):]
-    while len(chunk) >= 100:
+    chunk = memory
+    while chunk:
         wrapped, _nonce, _flags = wrap_untrusted("gateway-thread-memory", chunk)
         if len(wrapped) <= room:
             return f"{header}{wrapped}{footer}{current}"
-        # escaping can expand the text: shrink and retry
-        chunk = chunk[: max(0, len(chunk) - max(len(wrapped) - room, 50))]
+        # escaping can expand the text: drop the oldest characters and retry
+        overflow = len(wrapped) - room
+        chunk = chunk[min(len(chunk), max(overflow, 50)):]
     return current
 
 
@@ -490,37 +506,61 @@ def record_thread_turn(
     )
 
 
-def submit(state: AppState, req: GatewayRequest) -> dict[str, Any]:
-    """Create the durable message + root run, attaching thread memory when thread_id is set."""
-    memory = ""
+def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | None = None) -> dict[str, Any]:
+    """Create the durable message + root run, enforcing caller scope and attaching thread memory."""
+    principal = principal or GatewayPrincipal()
+    if not principal.is_owner:
+        # The authenticated key name overrides any self-declared caller label.
+        req.caller = principal.caller
+    conn = state.db.read()
+    agent_row = conn.execute("SELECT id, name FROM agents WHERE id = ? OR name = ?", (req.agent_ref, req.agent_ref)).fetchone()
+    if agent_row is not None and not principal.allows_agent(agent_row["name"]):
+        raise GatewayError(403, "permission_error", f"this gateway key is not allowed to call agent {agent_row['name']!r}")
+    budget = req.budget_usd
+    if principal.max_budget_usd is not None:
+        if budget is not None and budget > principal.max_budget_usd + 1e-9:
+            raise GatewayError(
+                403,
+                "permission_error",
+                f"budget_usd {budget} exceeds this gateway key's max_budget_usd ({principal.max_budget_usd})",
+            )
+        budget = budget if budget is not None else principal.max_budget_usd
+    # Scoped keys get their own thread namespace so two callers never share memory by using the same thread id.
+    thread_key: str | None = None
     if req.thread_id:
-        row = state.db.read().execute("SELECT id FROM agents WHERE id = ? OR name = ?", (req.agent_ref, req.agent_ref)).fetchone()
-        if row is not None:
-            memory = thread_context(state.db.read(), row["id"], req.thread_id)
+        thread_key = req.thread_id if principal.is_owner else f"{principal.caller}:{req.thread_id}"
+    memory = ""
+    if agent_row is not None and thread_key:
+        memory = thread_context(conn, agent_row["id"], thread_key)
     goal = compose_goal(memory, req.goal)
+    actor = "owner" if principal.is_owner else f"gateway:{principal.caller}"
     try:
         # One write transaction: assignment and thread-pending bookkeeping commit together.
         with state.db.write() as conn:
             out = state.service.assign(
                 req.agent_ref,
                 goal,
-                budget_usd=req.budget_usd,
+                budget_usd=budget,
                 subject=f"Gateway · {req.caller}"[:200],
                 origin="gateway",
-                origin_ref=req.thread_id or req.caller,
+                origin_ref=thread_key or req.caller,
+                actor=actor,
             )
-            if req.thread_id:
+            if thread_key:
                 msg = conn.execute("SELECT agent_id FROM messages WHERE id = ?", (out["message_id"],)).fetchone()
-                stash_thread_input(conn, msg["agent_id"], req.thread_id, out["run_id"], req.goal)
+                stash_thread_input(conn, msg["agent_id"], thread_key, out["run_id"], req.goal)
     except ServiceError as exc:
         raise map_service_error(exc) from exc
     state.runtime.wake()
     return out
 
 
-def wait_seconds(state: AppState, req: GatewayRequest) -> float:
+def wait_seconds(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | None = None) -> float:
     base = req.wait_s if req.wait_s is not None else float(getattr(state.config, "gateway_wait_s", 120.0))
-    return max(0.0, min(float(base), MAX_WAIT_S))
+    effective = max(0.0, min(float(base), MAX_WAIT_S))
+    if principal is not None and principal.max_wait_s is not None:
+        effective = min(effective, float(principal.max_wait_s))
+    return effective
 
 
 def snapshot(state: AppState, run_id: str) -> dict[str, Any]:
@@ -812,8 +852,10 @@ def _unix_created(ts: str) -> int:
         return 0
 
 
-def models_payload(state: AppState) -> dict[str, Any]:
+def models_payload(state: AppState, principal: GatewayPrincipal | None = None) -> dict[str, Any]:
     rows = state.db.fetchall("SELECT a.name, a.title, a.status, a.created_at FROM agents a ORDER BY a.name")
+    if principal is not None and not principal.is_owner and principal.allowed_agents:
+        rows = [row for row in rows if row["name"] in principal.allowed_agents]
     data = [
         {
             "type": "model",

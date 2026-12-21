@@ -42,16 +42,16 @@ def test_migration_v1_to_v2_and_fresh_schema(tmp_path):
 
     db = Database(path)
     version = db.read().execute("PRAGMA user_version").fetchone()[0]
-    assert version == SCHEMA_VERSION == 6
+    assert version == SCHEMA_VERSION == 7
     cols = {r["name"] for r in db.read().execute("PRAGMA table_info(messages)").fetchall()}
     assert "topic_id" in cols
     tables = {r["name"] for r in db.read().execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-    assert {"topics", "topic_participants", "topic_activity", "topic_links", "org_relations", "collaboration_groups", "group_members", "gateway_threads"} <= tables
+    assert {"topics", "topic_participants", "topic_activity", "topic_links", "org_relations", "collaboration_groups", "group_members", "gateway_threads", "gateway_keys"} <= tables
     assert db.fetchone("SELECT body FROM messages WHERE id = 'm'")["body"] == "b"  # existing data preserved
     # Reopening is a no-op.
     db.close()
     db2 = Database(path)
-    assert db2.read().execute("PRAGMA user_version").fetchone()[0] == 6
+    assert db2.read().execute("PRAGMA user_version").fetchone()[0] == 7
     msg_cols = {r["name"] for r in db2.read().execute("PRAGMA table_info(messages)").fetchall()}
     assert {"topic_id", "chain_id", "chain_hop", "source_run_id", "origin", "origin_ref", "occurrence_key", "budget_cap_usd"} <= msg_cols
     tables2 = {r["name"] for r in db2.read().execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}

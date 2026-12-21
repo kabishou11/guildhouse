@@ -144,7 +144,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (81 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (83 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -164,7 +164,7 @@ The pytest suite (81 tests) adds unit, adapter, fault-injection, live-server SSE
 | **Team & Topics** | Reporting lines (one manager per agent, no cycles) and collaboration groups are explicit governance records. **Topics** are durable coordination records with one responsible agent, participants, a versioned brief (`summary`, `facts`, `next`, `limitations`), `waiting_on`, `result_ready`, evidence links and a contiguous causal activity log. Agents update them through `topic_update` (responsible: brief/waiting/result; participant: note). See [docs/team-and-topics.md](docs/team-and-topics.md). |
 | **Automations** | **Schedules** (cron + timezone) fire one idempotent occurrence message per slot (`schedule:<id>:<scheduled_at>`), coalesce missed runs and never duplicate on crash. **Triggers** turn signed webhooks (HMAC-SHA256, conditions, delivery-id dedupe, one-shot) and polled GitHub pull requests / workflow runs into durable messages; GitHub triggers baseline existing items on first poll. See [docs/automations.md](docs/automations.md). |
 | **Channels** | Governed external conversations: Connection (mock / Slack / Feishu / signed webhook bridge) → Conversation **Candidates** → **Memberships** (agent, purpose, role, guidance, trigger/reply/outbound policies, trust domain; new memberships start paused) → Inbox → normal root run → Outbox. External bodies arrive as untrusted envelopes; only final answers are delivered (reply-only unless proactive is granted); outbox delivery uses leases, 3 retries and manual retry. See [docs/channels.md](docs/channels.md). |
-| **Gateway ingress** | Harness-independent persistent subagents as a model endpoint: `POST /v1/messages` accepts Anthropic Messages requests with `model="agent:<name>"`, turns them into a durable message + governed root run, and returns the final summary (non-streaming or Anthropic SSE). `POST /v1/chat/completions` exposes the same call in the OpenAI wire format. `GET /v1/models` lists agents; `GET /v1/gateway/runs/{id}` collects async or approval-delayed results. `metadata.thread_id` enables durable per-thread memory (earlier exchanges injected as untrusted context). Caller `system`/`tools` are ignored — the charter and its read-only tools govern. See [docs/gateway.md](docs/gateway.md). |
+| **Gateway ingress** | Harness-independent persistent subagents as a model endpoint: `POST /v1/messages` accepts Anthropic Messages requests with `model="agent:<name>"`, turns them into a durable message + governed root run, and returns the final summary (non-streaming or Anthropic SSE). `POST /v1/chat/completions` exposes the same call in the OpenAI wire format. `GET /v1/models` lists agents; `GET /v1/gateway/runs/{id}` collects async or approval-delayed results. `metadata.thread_id` enables durable per-thread memory (earlier exchanges injected as untrusted context). Scoped gateway keys (`ghk_…`) restrict a harness to chosen agents with per-call budget/wait ceilings and isolated thread namespaces. Caller `system`/`tools` are ignored — the charter and its read-only tools govern. See [docs/gateway.md](docs/gateway.md). |
 
 ### Execution & crash semantics
 
@@ -299,7 +299,8 @@ persistent agent as a model: point it at `http://127.0.0.1:8787` with the owner 
 durable gateway-origin message and root run, waits for the final summary (or streams it as SSE), and returns pending-approval or timeout states as structured errors carrying a run id that
 `GET /v1/gateway/runs/{id}` collects. Supplying `metadata.thread_id` gives the subagent durable thread memory
 (bounded, untrusted-wrapped). Caller system prompts and tool definitions are ignored by design — the charter is the
-system prompt and only its governed read-only tools exist. Details: [docs/gateway.md](docs/gateway.md).
+system prompt and only its governed read-only tools exist. Issue scoped `ghk_…` keys per harness with `guild gateway new`
+(agent allowlist, budget and wait ceilings; revoked with `gateway pause`/`gateway rm`). Details: [docs/gateway.md](docs/gateway.md).
 
 ---
 
@@ -329,7 +330,7 @@ system prompt and only its governed read-only tools exist. Details: [docs/gatewa
   leased outbox with retries. [docs/channels.md](docs/channels.md)
 - **Hardening** — 25 published code-review findings (24 fixed, 1 documented POSIX-only limitation),
   bounded agent message chains, read tools moved out of the write transaction, regex timeouts and scan budgets,
-  schema migrations v1→v6 with automatic upgrade.
+  schema migrations v1→v7 with automatic upgrade.
 
 **Deliberately still out of scope:** shell or workspace-write tools, network egress tools, sandboxed code execution,
 multi-tenant auth or multi-node workers, vector/semantic memory, provider-side streaming, encrypted Feishu events,

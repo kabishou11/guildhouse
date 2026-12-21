@@ -137,6 +137,19 @@ GitHub triggers use `--kind github_pull_request` or `github_workflow_run` with a
 filters (`base_branch`, `label`, `workflow`, `branch`, `conclusions`, `interval_s`, `token_env`, `fire_on_first_poll`).
 Full semantics (HMAC verification, conditions, dedupe, baseline) are in [automations.md](automations.md).
 
+### Gateway keys
+
+```sh
+guild --data ~/.guildhouse gateway keys
+guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor \
+  --max-budget 0.25 --max-wait 60
+guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
+```
+
+`gateway new` prints the `ghk_…` secret once; only a hash is stored. Scoped keys work on `POST /v1/messages` and
+`POST /v1/chat/completions` only, with the allowed-agent / budget / wait limits described in
+[gateway.md](gateway.md#scoped-gateway-keys).
+
 ## Demo data directory
 
 `guild demo --data ~/.guildhouse` stores its state under `~/.guildhouse/demo`. Use that path for control commands,
