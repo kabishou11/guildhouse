@@ -1,6 +1,6 @@
 # Architecture
 
-Guildhouse v0.1 is a single-process, local-first control plane. One data directory holds a SQLite database, the
+Guildhouse v0.2 is a single-process, local-first control plane. One data directory holds a SQLite database, the
 workspace agents may read, an owner token and `guildhouse.toml`. A file lock guarantees only one process owns a data
 directory at a time.
 
@@ -49,8 +49,8 @@ flowchart LR
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE, auth, Origin enforcement, headers, rate limiter |
-| `cli.py` / `mcp_server.py` | Typer CLI (`agent`, `team`, `topic`, `run`, `approvals`, `msg`, `audit`, `search`, `usage`); MCP stdio server (optional extra) |
-| `demo.py` / `prove.py` | Seeded offline demo; 12 invariant scenarios |
+| `cli.py` / `mcp_server.py` | Typer CLI (`agent`, `team`, `topic`, `schedule`, `trigger`, `run`, `approvals`, `msg`, `audit`, `search`, `usage`); MCP stdio server (optional extra) |
+| `demo.py` / `prove.py` | Seeded offline demo; 18 invariant scenarios |
 
 ## Data model
 
@@ -217,7 +217,7 @@ readers only see committed rows, so no gaps or duplicates are possible.
 `GET /api/v1/sessions/{id}/stream?after_seq=N` (or `Last-Event-ID`) polls the table every 250 ms: it first replays
 everything with `session_seq > cursor`, then tails; idle connections get a `: ping` comment every 15 s. The WebUI
 consumes it with `fetch` streaming (so the bearer header works) and reconnects from the last seen sequence. Events are
-not pruned in v0.1; `GET /api/v1/runs/{id}` returns the newest 2000 events plus `events_truncated`/`events_total`
+not pruned in v0.2; `GET /api/v1/runs/{id}` returns the newest 2000 events plus `events_truncated`/`events_total`
 when a session is longer, and older events remain reachable via the SSE cursor.
 
 ## Automations
@@ -261,7 +261,7 @@ queries (common two-character CJK words) fall back to escaped `LIKE` with a manu
 
 Threats and residuals: [security.md](security.md).
 
-## Limits of v0.1
+## Limits of v0.2
 
 - Single process per data directory; no multi-node workers or HA. SQLite WAL on a local disk.
 - No provider-side streaming; responses arrive whole, then events are emitted.

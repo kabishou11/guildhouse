@@ -1,4 +1,4 @@
--- Guildhouse v0.1 schema. All timestamps are ISO-8601 UTC strings.
+-- Guildhouse v0.2 schema. All timestamps are ISO-8601 UTC strings.
 -- SQLite WAL + short single-writer transactions are the concurrency model.
 
 CREATE TABLE IF NOT EXISTS kv (

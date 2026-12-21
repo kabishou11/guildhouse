@@ -1,6 +1,6 @@
 # Security model
 
-Guildhouse v0.1 is designed for a single owner running it on a workstation or a small private server. This document
+Guildhouse v0.2 is designed for a single owner running it on a workstation or a small private server. This document
 states what is defended, how, and what is explicitly **not** claimed. `guild prove` scenarios named below are
 executable evidence: run `uv run guild prove`.
 
@@ -87,7 +87,7 @@ artifacts and reports as work product to review, not as ground truth.
 
 The predicate is in `src/guildhouse/policy.py` (`is_sensitive_path`). It is deliberately conservative and pattern-based
 on the normalized relative path. If your project keeps secrets elsewhere (e.g. `config/production.toml`), add a pattern
-in a fork or keep those files outside the workspace. In v0.1 the list is not configurable at runtime; treat that as a
+in a fork or keep those files outside the workspace. In v0.2 the list is not configurable at runtime; treat that as a
 known limitation and do not mount directories with unrelated secrets.
 
 ## External channels
@@ -108,10 +108,10 @@ known limitation and do not mount directories with unrelated secrets.
 
 ## Platform
 
-Guildhouse v0.1 targets macOS and Linux. The path jail (`dir_fd`, `O_NOFOLLOW`), the single-instance lock (`fcntl`)
+Guildhouse v0.2 targets macOS and Linux. The path jail (`dir_fd`, `O_NOFOLLOW`), the single-instance lock (`fcntl`)
 and the private file permissions assume POSIX; Windows is not supported.
 
-## What is out of scope for v0.1
+## What is out of scope for v0.2
 
 - Multi-tenant isolation and per-user roles (single owner token).
 - Untrusted network exposure without a TLS reverse proxy.
@@ -123,5 +123,5 @@ and the private file permissions assume POSIX; Windows is not supported.
 ## Reporting a vulnerability
 
 Please use GitHub Security Advisories on `kabishou11/guildhouse` (see [SECURITY.md](../SECURITY.md)). Include a
-reproduction against a fresh data directory if possible. This is a v0.1 hobby-grade-by-scope project maintained by
+reproduction against a fresh data directory if possible. This is a v0.2 hobby-grade-by-scope project maintained by
 one person; we aim to acknowledge within a few days.

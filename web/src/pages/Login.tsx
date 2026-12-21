@@ -131,7 +131,7 @@ export default function Login({ onAuthed }: { onAuthed: () => void }) {
         </main>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-4 font-mono text-[10.5px] text-muted">
-          <span>Guildhouse v0.1 · long-lived agents. bounded delegation. receipts for everything.</span>
+          <span>Guildhouse v0.2 · long-lived agents. bounded delegation. receipts for everything.</span>
           <span>read-only tools · approvals · hash-chained audit</span>
         </footer>
       </div>

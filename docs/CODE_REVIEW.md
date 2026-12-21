@@ -256,5 +256,5 @@ an actionable error if the file stays empty. Tests: `test_token_file_race_does_n
 ```sh
 uv run ruff check src tests
 uv run pytest -q          # 61 tests after both review passes
-uv run guild prove        # 12/12 invariants
+uv run guild prove        # 18/18 invariants
 ```

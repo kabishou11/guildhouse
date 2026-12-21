@@ -1,7 +1,7 @@
 services:
   guildhouse:
     build: .
-    image: guildhouse:0.1.0
+    image: guildhouse:0.2.0
     ports:
       # Published on host loopback only. The container listens on 0.0.0.0 internally
       # because Docker networking requires it; the bearer token is still required.

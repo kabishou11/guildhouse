@@ -23,7 +23,7 @@ Guildhouse 是一个公开的、自托管的 **长期 AI Agent 团队运行时**
 
 **CodexLoom 把一条条 Thread 织成了组织；Guildhouse 给这个组织装上了受治理的运行时。**
 
-[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：12 条不变量](#guild-prove12-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[60 秒上手](#60-秒上手) · [为什么是 Guildhouse](#为什么是-guildhouse) · [`guild prove`：18 条不变量](#guild-prove18-条不变量不是口头承诺) · [架构](docs/architecture.md) · [安全模型](docs/security.md) · [委派协议](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse 总览：委派图、实时运行列表与一条等待盖章的敏感文件审批" width="100%">
@@ -36,7 +36,7 @@ Guildhouse 是一个公开的、自托管的 **长期 AI Agent 团队运行时**
 ### 方式 A：从 Release 安装 wheel，零钥匙跑 demo
 
 ```sh
-pip install https://github.com/kabishou11/guildhouse/releases/download/v0.1.0/guildhouse-0.1.0-py3-none-any.whl
+pip install https://github.com/kabishou11/guildhouse/releases/download/v0.2.0/guildhouse-0.2.0-py3-none-any.whl
 guild demo
 ```
 
@@ -74,7 +74,7 @@ guild --data ~/.guildhouse/demo approvals ls
 guild --data ~/.guildhouse/demo run ls
 guild --data ~/.guildhouse/demo search retry
 guild --data ~/.guildhouse/demo audit verify
-guild --data ~/.guildhouse/demo prove     # 12 条不变量，离线约 2 秒
+guild --data ~/.guildhouse/demo prove     # 18 条不变量，离线约 4 秒
 ```
 
 ---
@@ -85,7 +85,7 @@ guild --data ~/.guildhouse/demo prove     # 12 条不变量，离线约 2 秒
 Guildhouse 回答的是下一个问题：**这个组织能不能做可问责的工作？** 下面每一条 CodexLoom 事实都钉在
 [`332d4a8`](https://github.com/yan5xu/codexloom/commit/332d4a853719285aa5cfd8120c35fa804add4254)（2026-08-20，写作时 394★）这个 commit 上，并附公开链接。
 
-| | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
+| | CodexLoom @ `332d4a8` | Guildhouse v0.2 |
 |---|---|---|
 | **许可** | Elastic License 2.0——source-available，禁止托管服务化（[LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)） | **MITNC-1.0**（MIT + NO CLAUDE）：对除 **Anthropic, PBC 及其关联方** 之外的所有人采用 MIT 式条款（[LICENSE](LICENSE)，SPDX `LicenseRef-MITNC-1.0`） |
 | **运行时** | 构建在 Codex 上：包一个共享的 `codex app-server`（[README](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/README.md)、[handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)） | **自带受治理 loop**，不锁 Codex CLI |
@@ -96,18 +96,20 @@ Guildhouse 回答的是下一个问题：**这个组织能不能做可问责的�
 | **持久化** | JSON/NDJSON 文件账本（[handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)） | **SQLite WAL**：短事务单写者、attempt 围栏、可恢复 checkpoint、事件序号无缺口 |
 | **崩溃语义** | 该 commit 文档未把这一点纳入持久化模型 | 崩溃时在途模型调用记为 `outcome_unknown`：保守计入预留费用，**绝不静默重派**；已提交的工具/子 run/产物步骤永不重复 |
 | **历史搜索** | 仍是 backlog（[issue #91](https://github.com/yan5xu/codexloom/issues/91)） | **FTS5 trigram + LIKE 兜底**，2 字中文也能搜；带片段、Agent 与类型过滤 |
-| **回执** | 它的审计记录了尚未关闭的恢复/CI 缺口（F-10 partial、F-16 open） | **哈希链审计日志**（`guild audit verify`）、用量账本、任务树硬预算、**`guild prove`** 12 条不变量 |
+| **回执** | 它的审计记录了尚未关闭的恢复/CI 缺口（F-10 partial、F-16 open） | **哈希链审计日志**（`guild audit verify`）、用量账本、任务树硬预算、**`guild prove`** 18 条不变量 |
 
-**CodexLoom 仍然领先的地方（说实话）：** 外部渠道（飞书 / Slack / Parall）、Schedule、持久 Trigger、Topic、Codex
-Desktop/Mobile 多端续接、更成熟的 UI 与真实社区。这些都在我们的[路线图](#路线图与-v01-刻意不做的事)里。CodexLoom
-率先证明了这个品类，值得尊重。
+**CodexLoom 仍然领先的地方（说实话）：** 它跑在 Codex CLI 上，Agent 共享你的 Codex 登录、沙箱与编码工具；
+Codex Desktop / Mobile 多端续接；原生 Parall 适配（Guildhouse 用 Slack、飞书、签名 Webhook 桥与 mock 模拟器覆盖
+外部会话）；备份恢复工具；更成熟的 UI 与真实社区。自 v0.2 起，Guildhouse 补齐了其余产品面——汇报线、协作组、
+**Topic**、**Schedule**、签名与 GitHub **Trigger**、受治理 **Channel**——功能上已基本对齐，在治理、持久性与许可上
+明确领先。CodexLoom 率先证明了这个品类，值得尊重；逐项对照见 [docs/comparison.md](docs/comparison.md)。
 
 > Guildhouse 是独立项目，**没有复制** CodexLoom 的任何代码或文案（它用 ELv2，我们用 MITNC-1.0）。上表每条 CodexLoom
 > 陈述都给了公开 permalink，可自行核验；完整引用与分析见 [docs/comparison.md](docs/comparison.md)。
 
 ---
 
-## `guild prove`：12 条不变量，不是口头承诺
+## `guild prove`：18 条不变量，不是口头承诺
 
 谁都会在 README 里写"安全""持久"。Guildhouse 把检查也一起发布了：
 
@@ -125,7 +127,13 @@ $ uv run guild prove
 ✓ audit_chain_and_seq      8 events gap-free; chain of 9 entries verified; tamper detected at seq 1
 ✓ search_cjk_english       trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work
 ✓ api_auth_and_artifacts   401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated
-12/12 invariants hold
+✓ topics_versioning        brief v2 with optimistic lock; participant/responsible permissions; waiting→result; FTS + contiguous activity
+✓ message_chain_limits     hop-1 chain stopped with policy_denied; inbound session capped at $0.05
+✓ schedule_idempotency     fired once from a past slot; replay deduped; next slot coalesced beyond now; budget cap applied
+✓ webhook_trigger_security bad HMAC 401; unmatched condition ignored; delivery deduped; one-shot 409; prompt rendered once
+✓ github_trigger_baseline  first poll baselined the existing PR; new + updated PRs fired once each with rendered prompts
+✓ channel_roundtrip        candidate → paused membership → mention queued → wrapped/flagged run → final-only reply
+18/18 invariants hold
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
@@ -181,9 +189,11 @@ queued → running → { waiting_approval | waiting_children } → queued → �
 | `search_text` | 字面量或正则搜索 | ≤ 50 命中；跳过二进制/大文件；**完全跳过敏感文件** |
 | `write_artifact` | 把交付物写进产物库 | 简单文件名、≤ 256 KB、不碰仓库、按 tool_call 幂等 |
 | `delegate` | 派生有边界的子 run | 角色白名单、深度 ≤ 2、派发/并发上限、scope ⊆ 父、tools ⊆ 父 |
-| `send_message` | 给队友排一条持久异步消息 | 收件人白名单；立即返回 |
+| `send_message` | 给队友排一条持久异步消息 | 收件人白名单、`max_hops` / `max_chain_messages` 链上限、入站会话预算上限；立即返回 |
+| `topic_update` | 更新 Topic 的 brief、等待状态、结果或追加 note | 负责 Agent：brief / waiting_on / result_ready；参与者：仅 note；`if_version` 乐观锁 |
 
-**v0.1 没有 shell 工具、没有网络工具、没有仓库写工具、没有通用的 MCP 工具桥。** Agent 能干的事就是上面这些。
+**v0.2 没有 shell 工具、没有网络工具、没有仓库写工具、没有通用的 MCP 工具桥。** Agent 能干的事就是上面这些——
+外部渠道是"把外部会话送进受治理 run"的入站通道，不是 run 的网络能力。
 
 - **本地优先的控制面。** 默认 `127.0.0.1:8787`。除 `/api/v1/health` 外所有 API 都要 `Authorization: Bearer <token>`（自动生成、`0600` 权限、常量时间比较、失败限速）。没有通配 CORS；带外站 `Origin` 的写请求直接 `403`。非回环绑定必须显式设置 `GUILDHOUSE_ALLOW_REMOTE=1`。
 - **浏览器侧卫生。** 严格 CSP、`X-Frame-Options: DENY`、`nosniff`；模型输出不做 raw HTML 渲染；产物只能按 id 取，`/raw` 一律 `Content-Disposition: attachment`。
@@ -217,7 +227,7 @@ input_per_mtok = 3.00
 output_per_mtok = 15.00
 ```
 
-然后把宪章的 `model` 改成 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-5`。v0.1 适配器是
+然后把宪章的 `model` 改成 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-5`。v0.2 适配器是
 非流式请求/响应；调用失败或未定价会以 `provider_error` 结束 run（不盲目重试）。预算预留使用保守 token 估算，
 实测超预留会拉起停树标志。详见 [docs/providers.md](docs/providers.md)。
 
@@ -232,7 +242,11 @@ guild assign AGENT "目标" [--budget 0.5] [--wait]
 guild run ls | show RUN_ID | cancel RUN_ID
 guild approvals ls | approve ID [--reason …] | deny ID [--reason …]
 guild msg send AGENT "内容" [--subject …] | msg ls AGENT
-guild search "查询" [--agent NAME] [--kind report|message|artifact]
+guild team relations | relate PARENT CHILD | unrelate ID | groups | group new NAME … | group add GROUP AGENT
+guild topic ls | show ID | new --title … --responsible AGENT | brief ID --summary … | waiting ID --on … | result ID | archive ID
+guild schedule ls | new AGENT NAME --cron "0 9 * * 1-5" --prompt … | pause ID | resume ID | run ID
+guild trigger ls | new-webhook AGENT NAME --prompt … | new-github AGENT NAME … | enable ID | disable ID
+guild search "查询" [--agent NAME] [--kind report|message|artifact|topic]
 guild usage [--group-by agent|model|day]
 guild audit verify | ls | export [--out audit.ndjson]
 ```
@@ -242,8 +256,10 @@ token 取自 `<data>/token`。全局参数 `--data`、`--url`、`--json` 放在�
 `guild --data ~/.guildhouse/demo --json run ls`。完整参考：[docs/cli.md](docs/cli.md)。
 
 REST API 位于 `/api/v1`（agents、charters、assignments、messages、runs、approvals、artifacts、search、usage、audit、
-org、config），另有 `GET /api/v1/sessions/{id}/stream?after_seq=N` 提供 SSE：先从游标重放已提交事件，再持续跟随；
-断线用 `Last-Event-ID` 或 `after_seq` 重连，不漏不重。
+org、team、topics、schedules、triggers、channels、config），另有 `GET /api/v1/sessions/{id}/stream?after_seq=N` 提供
+SSE：先从游标重放已提交事件，再持续跟随；断线用 `Last-Event-ID` 或 `after_seq` 重连，不漏不重。另有两条不走
+bearer、只认签名的公开入站：`POST /api/v1/hooks/{trigger_id}`（HMAC-SHA256）与
+`POST /api/v1/channels/{channel_id}/events`（Slack / 飞书 / 通用 HMAC）。
 
 **MCP（stdio）。** Claude Code、Codex、Cursor 等任何 MCP 客户端都能把这间"官署"当成一支长期 Agent 团队来用。
 安装可选依赖（`pip install 'guildhouse[mcp]'` 或 `uv sync --extra mcp`），保持 `guild serve`/`guild demo` 运行，
@@ -272,15 +288,26 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 | | |
 |---|---|
 | ![Agent 档案](docs/assets/screenshot-agent.png) **Agent 档案**——宪章、委派策略、预算、持久消息与派活框 | ![Ledger](docs/assets/screenshot-ledger.png) **Ledger**——按 Agent 的用量、每日消耗、哈希链审计浏览器 |
-| ![搜索](docs/assets/screenshot-search.png) **搜索**——跨报告、消息、产物的 FTS5 片段 | ![产物](docs/assets/screenshot-artifact.png) **产物预览**——demo run 产出的 `review.md` |
+| ![搜索](docs/assets/screenshot-search.png) **搜索**——跨报告、消息、产物与 Topic 的 FTS5 片段 | ![产物](docs/assets/screenshot-artifact.png) **产物预览**——demo run 产出的 `review.md` |
+| ![团队](docs/assets/screenshot-team.png) **团队**——汇报线、委派图、带职责的协作组 | ![Topic 列表](docs/assets/screenshot-topics.png) **Topic 列表**——带版本 brief、等待状态与完成边界的协调记录 |
+| ![Topic 详情](docs/assets/screenshot-topic.png) **Topic 详情**——brief 编辑、参与者、链接与连续活动日志 | ![自动化](docs/assets/screenshot-automations.png) **自动化**——cron 定时（IANA 时区）与签名 Webhook / GitHub Trigger |
+| ![渠道](docs/assets/screenshot-channels.png) **渠道**——连接、Membership、Inbox、带重试的租约 Outbox 与 mock 模拟器 | ![审批](docs/assets/screenshot-approvals.png) **审批**——敏感读取的一次性盖章与精确请求 |
+| ![Trigger](docs/assets/screenshot-triggers.png) **Trigger**——带条件、密钥与提示模板的 HMAC Webhook 端点 | ![登录](docs/assets/screenshot-login.png) **Owner 登录**——从第一屏起就要 token，无遥测 |
 
 ---
 
-## 路线图与 v0.1 刻意不做的事
+## v0.2 有什么，以及仍然不做什么
 
-**v0.1 刻意不做**（先把内核做得无聊地可靠）：外部渠道（飞书 / Slack / Telegram）、工作区写工具或沙箱执行、
-网络外发工具、多租户鉴权或多节点 worker、向量/语义记忆、Provider 流式输出、供 Claude Code 直连的
-Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。（Topic、汇报线、协作组、Schedule、Webhook/GitHub Trigger，以及 mock / Slack / 飞书 / 签名 Webhook 桥渠道已落地 `main`。）
+**v0.2.0 新增**（默认全部启用，均有测试与 `guild prove` 覆盖）：
+- **组织层**——汇报线（每人最多一个上级、禁环）、协作组，以及带版本 brief、乐观锁、`topic_update` 权限与 FTS 索引的 **Topic**。[docs/team-and-topics.md](docs/team-and-topics.md)
+- **自动化**——cron **Schedule**（IANA 时区、幂等 occurrence、错过合并、可选预算上限）与 **Trigger**（HMAC Webhook 条件匹配 + delivery 去重；轮询 GitHub PR / Workflow Run，首次轮询只记基线）。[docs/automations.md](docs/automations.md)
+- **受治理渠道**——Slack、飞书/Lark、签名 Webhook 桥与离线 mock 模拟器；Membership 默认暂停；入站消息先验签、去重、包不可信信封并标记注入；只有最终答复会通过带租约与重试的 Outbox 发出。[docs/channels.md](docs/channels.md)
+- **加固**——公开的 25 项代码审查发现（24 项修复、1 项已文档化的仅 POSIX 限制）；Agent 消息链有界；只读工具移出写事务；
+  正则超时与扫描预算；schema v1→v5 自动迁移。
+
+**仍然刻意不做：** shell 或仓库写工具、网络外发工具、沙箱代码执行、多租户鉴权或多节点 worker、向量/语义记忆、
+Provider 流式输出、飞书加密事件、原生 Parall 适配、Telegram、供 Claude Code 直连的 Anthropic `/v1/messages`
+入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。
 
 **接下来大致按此顺序：**
 1. Provider 流式输出与 token 级时间线；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
@@ -294,4 +321,4 @@ Anthropic `/v1/messages` 入站网关、导入 Codex/Claude thread 历史，以�
 - **许可：** [MITNC-1.0](LICENSE)（MIT + NO CLAUDE，SPDX `LicenseRef-MITNC-1.0`）。对除 Anthropic, PBC 及其关联方之外的所有人授予 MIT 式权利；独立开发者与公司可自托管、内嵌、修改，也可作为托管服务提供。具体排除与传导条款以 `LICENSE` 原文为准。2026-12-21 之前发布的 v0.1.0 产物仍为 Apache-2.0；`main` 及后续版本为 MITNC-1.0。
 - **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [团队与 Topic](docs/team-and-topics.md) · [自动化](docs/automations.md) · [渠道](docs/channels.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
-<p align="center"><sub>Guildhouse v0.1.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>
+<p align="center"><sub>Guildhouse v0.2.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>
