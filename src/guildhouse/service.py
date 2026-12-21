@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import sqlite3
 from typing import Any
 
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 from .audit import append_audit, export_audit_ndjson, list_audit, verify_chain
 from .config import Config
 from .db import Database
-from .events import append_event, list_session_events
+from .events import append_event, count_session_events, tail_session_events
 from .ledger import settle_prepared_as_unknown
 from .policy import CharterSpec
 from .prompts import build_root_user_message
@@ -374,11 +375,12 @@ class Service:
             raise BadRequest(err)
         cap = float(charter["budget"].get("max_cost_usd", 2.0))
         if cap_usd is not None:
-            if cap_usd <= 0:
-                raise BadRequest("budget_usd must be positive")
+            cap_usd = float(cap_usd)
+            if not math.isfinite(cap_usd) or cap_usd <= 0:
+                raise BadRequest("budget_usd must be a finite positive number")
             if cap_usd > cap + 1e-9:
                 raise BadRequest(f"budget_usd {cap_usd} exceeds the charter cap {cap}")
-            cap = float(cap_usd)
+            cap = cap_usd
         now = now_iso()
         session_id = make_id("ses")
         run_id = make_id("run")
@@ -452,8 +454,8 @@ class Service:
                     budget_usd = float(budget_usd)
                 except (TypeError, ValueError) as exc:
                     raise BadRequest("budget_usd must be a number") from exc
-                if budget_usd <= 0 or budget_usd > cap + 1e-9:
-                    raise BadRequest(f"budget_usd must be between 0 and the charter cap {cap}")
+                if not math.isfinite(budget_usd) or budget_usd <= 0 or budget_usd > cap + 1e-9:
+                    raise BadRequest(f"budget_usd must be a finite number between 0 and the charter cap {cap}")
             msg_id = self._insert_message(conn, agent_id=agent["id"], sender_kind="human", sender_agent_id=None, subject=subject[:200], body=goal)
             append_audit(conn, "owner", "message.created", "message", msg_id, {"to": agent["name"], "subject": subject[:200]}, session_id=None)
             msg = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
@@ -564,8 +566,17 @@ class Service:
         return out
 
     # -------------------------------------------------------------------- runs
+    @staticmethod
+    def _agent_id_for_filter(conn: sqlite3.Connection, ref: str | None) -> str | None:
+        """Accept an agent id or name in filters; unknown refs stay as-is (no matches)."""
+        if not ref:
+            return None
+        row = conn.execute("SELECT id FROM agents WHERE id = ? OR name = ?", (ref, ref)).fetchone()
+        return row["id"] if row is not None else ref
+
     def list_runs(self, limit: int = 50, agent_id: str | None = None, status: str | None = None, session_id: str | None = None) -> list[dict[str, Any]]:
         conn = self.db.read()
+        agent_id = self._agent_id_for_filter(conn, agent_id)
         sql = """SELECT r.*, a.name AS agent_name, a.title AS agent_title, s.title AS session_title
                  FROM runs r JOIN agents a ON a.id = r.agent_id JOIN sessions s ON s.id = r.session_id WHERE 1=1"""
         params: list[Any] = []
@@ -623,7 +634,10 @@ class Service:
     def get_session(self, session_id: str) -> dict[str, Any]:
         conn = self.db.read()
         payload = self._session_payload(conn, session_id)
-        payload["events"] = list_session_events(conn, session_id, 0, 2000)
+        total = count_session_events(conn, session_id)
+        payload["events"] = tail_session_events(conn, session_id, 2000)
+        payload["events_truncated"] = total > len(payload["events"])
+        payload["events_total"] = total
         return payload
 
     def get_run(self, run_id: str) -> dict[str, Any]:
@@ -633,7 +647,8 @@ class Service:
             raise NotFound(f"run {run_id!r} not found")
         agent = conn.execute("SELECT * FROM agents WHERE id = ?", (row["agent_id"],)).fetchone()
         session = self._session_payload(conn, row["session_id"])
-        events = list_session_events(conn, row["session_id"], 0, 2000)
+        total_events = count_session_events(conn, row["session_id"])
+        events = tail_session_events(conn, row["session_id"], 2000)
         approvals = conn.execute(
             "SELECT * FROM approvals WHERE session_id = ? ORDER BY created_at ASC", (row["session_id"],)
         ).fetchall()
@@ -653,6 +668,8 @@ class Service:
             "session": {k: v for k, v in session.items() if k != "tree"},
             "tree": session["tree"],
             "events": events,
+            "events_truncated": total_events > len(events),
+            "events_total": total_events,
             "approvals": [_approval_dict(a) for a in approvals],
             "artifacts": [dict(a) for a in artifacts],
             "evidence": [dict(e) for e in evidence],
@@ -746,6 +763,7 @@ class Service:
         q = q[:160]
         limit = max(1, min(int(limit), 50))
         conn = self.db.read()
+        agent_id = self._agent_id_for_filter(conn, agent_id)
         filters = []
         params: list[Any] = []
         rows: list[dict[str, Any]] = []
@@ -895,6 +913,11 @@ class Service:
         approvals = conn.execute("SELECT COUNT(*) AS n FROM approvals WHERE status = 'pending'").fetchone()
         spend = conn.execute("SELECT COALESCE(SUM(spent_usd), 0) AS spent FROM budget_trees").fetchone()
         sessions = conn.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()
+        today = now_iso()[:10]
+        spend_today = conn.execute(
+            "SELECT COALESCE(SUM(cost_usd), 0) AS spent FROM usage_ledger WHERE substr(created_at, 1, 10) = ?",
+            (today,),
+        ).fetchone()
         return {
             "agents": int(agents["n"] or 0),
             "agents_active": int(agents["active"] or 0),
@@ -903,4 +926,5 @@ class Service:
             "pending_approvals": int(approvals["n"] or 0),
             "sessions": int(sessions["n"] or 0),
             "spend_usd": round(float(spend["spent"] or 0), 6),
+            "spend_today_usd": round(float(spend_today["spent"] or 0), 6),
         }

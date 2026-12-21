@@ -62,7 +62,10 @@ event where relevant and are audited; they never create a child run.
    suspension wins first; after the decision the parent resumes and then waits for children.
 
 Children can themselves delegate if their charter allows it and the depth budget permits (demo uses depth 1; `guild
-prove scope_depth_inheritance` exercises depth 2 and the refusal of depth 3).
+prove scope_depth_inheritance` exercises depth 2 and the refusal of depth 3). Role allowlists are evaluated **per
+charter**: a child may delegate to roles named in its own charter, bounded by the root's `max_depth`, its own tool
+intersection and the shared tree budget. If you need a transitive allowlist, keep the child charter's `delegates.roles`
+narrow.
 
 ## What the parent receives
 
@@ -93,7 +96,9 @@ The tool result is a JSON **report** wrapped in an `<untrusted source="delegate:
 
 - `evidence` contains only rows the **engine** inserted from the child's successful `read_file` / `search_text` calls
   (at most 12, excerpts clipped to 280 chars in reports; full excerpts stay in the database/UI). The model's own text
-  is never parsed for citations.
+  is never parsed for citations. **Sensitive paths are redacted in reports**: path, line range and SHA-256 stay, the
+  excerpt becomes a fixed redaction marker so secret values never cross from an approved child into the parent's
+  context. Scanner-flag excerpts from sensitive reads are redacted the same way.
 - `summary` is the child's final assistant text (or error), clipped to 3000 chars.
 - `flags` merges the child's recorded flags with scanner hits on the report; duplicate patterns are dropped when
   propagating to the parent.

@@ -42,7 +42,7 @@ guild demo
 
 ### Option B — from source
 
-Requires [uv](https://docs.astral.sh/uv/), Node 24+ and npm.
+Requires macOS or Linux (POSIX), [uv](https://docs.astral.sh/uv/), Node 24+ and npm.
 
 ```sh
 git clone https://github.com/kabishou11/guildhouse.git
@@ -133,7 +133,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (33 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage.
+The pytest suite (47 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. A v0.1.0 review pass (two independent reviewers) found and fixed 19 issues — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -299,6 +299,6 @@ gateway for pointing Claude Code at Guildhouse, importing Codex/Claude thread hi
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
 - **License:** [Apache-2.0](LICENSE). You can self-host it, embed it, modify it, and offer it as a service.
-- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
+- **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

@@ -52,6 +52,11 @@ class LoginLimiter:
         self._failures: dict[str, list[float]] = {}
 
     def _prune(self, key: str, now: float) -> list[float]:
+        # Keep memory bounded even if many client addresses fail authentication.
+        if len(self._failures) > 4096:
+            for existing in list(self._failures):
+                if not any(now - t < self.window_s for t in self._failures[existing]):
+                    self._failures.pop(existing, None)
         items = [t for t in self._failures.get(key, []) if now - t < self.window_s]
         self._failures[key] = items
         return items

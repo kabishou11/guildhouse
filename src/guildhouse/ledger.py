@@ -43,10 +43,13 @@ def settle_prepared_as_unknown(
     now = now_iso()
     if call is None:
         checkpoint["pending_call_id"] = None
-        conn.execute(
-            "UPDATE runs SET reserved_usd = 0, updated_at = ? WHERE id = ?",
-            (now, run_row["id"]),
-        )
+        orphan = float(run_row.get("reserved_usd") or 0.0)
+        if orphan > 0:
+            release_tree(conn, run_row["session_id"], orphan)
+            conn.execute(
+                "UPDATE runs SET reserved_usd = 0, updated_at = ? WHERE id = ?",
+                (now, run_row["id"]),
+            )
         return {"kind": "missing", "checkpoint": checkpoint, "cost_delta": 0.0}
     status = call["status"]
     reserved = float(call["reserved_usd"] or 0.0)
@@ -60,28 +63,30 @@ def settle_prepared_as_unknown(
             (reserved, now, run_row["id"]),
         )
         return {"kind": "released", "checkpoint": checkpoint, "cost_delta": 0.0}
-    # status == 'prepared' (or already outcome_unknown without cleanup): charge conservatively.
-    if status == "prepared":
-        charge_unknown_tree(conn, run_row["session_id"], reserved)
-        conn.execute(
-            "UPDATE llm_calls SET status = 'outcome_unknown', completed_at = ?, cost_usd = ? WHERE id = ? AND status = 'prepared'",
-            (now, reserved, call_id),
-        )
-        conn.execute(
-            """INSERT OR IGNORE INTO usage_ledger
-               (session_id, run_id, agent_id, llm_call_id, provider, model, prompt_tokens, completion_tokens, cache_read_tokens, cost_usd, source, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, 'unknown_estimate', ?)""",
-            (
-                run_row["session_id"],
-                run_row["id"],
-                run_row["agent_id"],
-                call_id,
-                call["provider"],
-                call["model"],
-                reserved,
-                now,
-            ),
-        )
+    if status != "prepared":
+        # Already resolved in an earlier transaction (e.g. outcome_unknown): never charge twice.
+        checkpoint["pending_call_id"] = None
+        return {"kind": "already_unknown", "checkpoint": checkpoint, "cost_delta": 0.0, "reason": reason}
+    charge_unknown_tree(conn, run_row["session_id"], reserved)
+    conn.execute(
+        "UPDATE llm_calls SET status = 'outcome_unknown', completed_at = ?, cost_usd = ? WHERE id = ? AND status = 'prepared'",
+        (now, reserved, call_id),
+    )
+    conn.execute(
+        """INSERT OR IGNORE INTO usage_ledger
+           (session_id, run_id, agent_id, llm_call_id, provider, model, prompt_tokens, completion_tokens, cache_read_tokens, cost_usd, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, 'unknown_estimate', ?)""",
+        (
+            run_row["session_id"],
+            run_row["id"],
+            run_row["agent_id"],
+            call_id,
+            call["provider"],
+            call["model"],
+            reserved,
+            now,
+        ),
+    )
     checkpoint["pending_call_id"] = None
     conn.execute(
         "UPDATE runs SET reserved_usd = MAX(0, reserved_usd - ?), cost_usd = cost_usd + ?, updated_at = ? WHERE id = ?",
@@ -118,22 +123,32 @@ def normalize_tool_call_ids(tool_calls: list[Any], call_index: int) -> None:
             tc.arguments = {}
 
 
+REDACTED_SENSITIVE_EXCERPT = "[redacted: sensitive file content was read under human approval and is not copied into delegated reports]"
+
+
 def child_evidence(conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
+    from .policy import is_sensitive_path
+
     rows = conn.execute(
         "SELECT path, line_start, line_end, excerpt, excerpt_sha256, source_tool FROM evidence WHERE run_id = ? ORDER BY id ASC LIMIT 12",
         (run_id,),
     ).fetchall()
-    return [
-        {
-            "path": r["path"],
-            "line_start": r["line_start"],
-            "line_end": r["line_end"],
-            "excerpt": (r["excerpt"] or "")[:280],
-            "sha256": r["excerpt_sha256"],
-            "source": r["source_tool"],
-        }
-        for r in rows
-    ]
+    out = []
+    for r in rows:
+        excerpt = (r["excerpt"] or "")[:280]
+        if is_sensitive_path(r["path"]):
+            excerpt = REDACTED_SENSITIVE_EXCERPT
+        out.append(
+            {
+                "path": r["path"],
+                "line_start": r["line_start"],
+                "line_end": r["line_end"],
+                "excerpt": excerpt,
+                "sha256": r["excerpt_sha256"],
+                "source": r["source_tool"],
+            }
+        )
+    return out
 
 
 def build_child_report(conn: sqlite3.Connection, child: dict[str, Any], agent_name: str) -> dict[str, Any]:

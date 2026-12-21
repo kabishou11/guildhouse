@@ -42,7 +42,7 @@ guild demo
 
 ### 方式 B：从源码运行
 
-需要 [uv](https://docs.astral.sh/uv/)、Node 24+ 与 npm。
+需要 macOS 或 Linux（POSIX 环境）、[uv](https://docs.astral.sh/uv/)、Node 24+ 与 npm。
 
 ```sh
 git clone https://github.com/kabishou11/guildhouse.git
@@ -129,8 +129,8 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 33 个 pytest 用例覆盖单元逻辑、
-模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 47 个 pytest 用例覆盖单元逻辑、
+模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。v0.1.0 还做了一轮双人独立代码审查，发现并修复 19 项问题，见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
 
@@ -291,6 +291,6 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 - **贡献：** 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`make install && make web` 后跑 `make test`、`make lint`、`uv run guild prove`。
 - **安全：** 漏洞请通过 GitHub Security Advisories 私下报告，见 [SECURITY.md](SECURITY.md)；威胁模型见 [docs/security.md](docs/security.md)。
 - **许可：** [Apache-2.0](LICENSE)。可自托管、内嵌、修改，也可作为托管服务提供。
-- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [更新日志](CHANGELOG.md)
+- **文档：** [架构](docs/architecture.md) · [对比](docs/comparison.md) · [安全](docs/security.md) · [委派](docs/delegation.md) · [Provider](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [代码审查](docs/CODE_REVIEW.md) · [更新日志](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.1.0 — 长期 Agent 有官署，每次委派有回执。</sub></p>

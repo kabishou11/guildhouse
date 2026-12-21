@@ -83,7 +83,7 @@ export default function Overview() {
   if (q.error || !q.data) return <ErrorNote error={q.error || 'Failed to load overview'} />
   const d = q.data
   const t = d.totals
-  const today = d.usage_today[0]?.cost_usd || 0
+  const today = d.totals.spend_today_usd || 0
   const rootRuns = d.recent_runs.filter((r) => r.kind === 'root')
   const runs = (rootRuns.length ? rootRuns : d.recent_runs)
     .slice()

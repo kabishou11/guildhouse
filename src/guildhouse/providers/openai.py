@@ -101,8 +101,12 @@ class OpenAIProvider(BaseProvider):
         raw_usage = data.get("usage") or {}
         details = raw_usage.get("prompt_tokens_details") or {}
         cache_read = int(details.get("cached_tokens") or raw_usage.get("prompt_cache_hit_tokens") or 0)
+        raw_prompt = int(raw_usage.get("prompt_tokens") or 0)
+        # OpenAI's prompt_tokens includes cached tokens; normalize to non-cached input
+        # tokens so the engine's cost formula never bills cache hits at the full rate.
+        uncached_prompt = max(0, raw_prompt - cache_read)
         usage = Usage(
-            prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
+            prompt_tokens=uncached_prompt,
             completion_tokens=int(raw_usage.get("completion_tokens") or 0),
             cache_read_tokens=cache_read,
         )

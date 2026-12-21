@@ -74,7 +74,8 @@ async def test_openai_adapter_request_and_response(monkeypatch):
     assert resp.text == "calling tool"
     assert resp.tool_calls[0].name == "read_file" and resp.tool_calls[0].arguments == {"path": "src/b.py"}
     assert resp.tool_calls[0].id == "call_9"
-    assert resp.usage.prompt_tokens == 100 and resp.usage.completion_tokens == 20 and resp.usage.cache_read_tokens == 40
+    # prompt_tokens is normalized to non-cached input tokens (100 total - 40 cached)
+    assert resp.usage.prompt_tokens == 60 and resp.usage.completion_tokens == 20 and resp.usage.cache_read_tokens == 40
 
 
 async def test_openai_adapter_errors(monkeypatch):
