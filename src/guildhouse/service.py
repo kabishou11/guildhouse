@@ -14,6 +14,7 @@ from .ledger import settle_prepared_as_unknown
 from .policy import CharterSpec
 from .prompts import build_root_user_message
 from .providers import ProviderRouter
+from .untrusted import scan_text
 from .util import jdump, jload, make_id, now_iso, truncate, valid_agent_name
 
 
@@ -451,6 +452,13 @@ class Service:
         conn.execute("UPDATE search_fts SET session_id = ? WHERE kind = 'message' AND ref_id = ?", (session_id, msg["id"]))
         append_event(conn, session_id, "run.created", {"run_id": run_id, "agent": agent["name"], "agent_title": agent["title"], "kind": "root", "goal_preview": truncate(msg["body"], 160)}, run_id=run_id)
         append_audit(conn, "owner", "run.created", "run", run_id, {"session_id": session_id, "agent": agent["name"], "kind": "root", "cap_usd": cap}, session_id=session_id)
+        # External channel content is untrusted: surface instruction-injection flags on the run
+        # itself so the timeline/outcome show them before the agent reads anything.
+        if "origin" in msg.keys() and msg["origin"] == "channel":
+            channel_flags = scan_text(msg["body"])
+            if channel_flags:
+                conn.execute("UPDATE runs SET flags = ? WHERE id = ?", (jdump(channel_flags[:20]), run_id))
+                append_event(conn, session_id, "run.flag", {"run_id": run_id, "source": "channel", "flags": channel_flags[:20]}, run_id=run_id)
         return {"session_id": session_id, "run_id": run_id, "message_id": msg["id"]}
 
     def assign(self, agent_ref: str, goal: str, budget_usd: float | None = None, subject: str = "Assignment") -> dict[str, Any]:

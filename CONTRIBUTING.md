@@ -1,6 +1,6 @@
 # Contributing to Guildhouse
 
-Thanks for wanting to make the office better. This is a v0.1 project: small surface, strong invariants, boring
+Thanks for wanting to make the office better. This is a v0.2 project: small surface, strong invariants, boring
 reliability. Please open an issue to discuss anything larger than a bug fix before writing lots of code.
 
 ## Setup
@@ -20,8 +20,8 @@ uv run pytest -q
 | Command | Purpose |
 |---|---|
 | `make lint` / `uv run ruff check src tests` | Style + import + bugbear checks |
-| `uv run pytest -q` | 33 tests: units, runtime extras, providers, live server + SSE, CLI, MCP |
-| `uv run guild prove [--json] [--only name]` | 12 deterministic end-to-end invariants |
+| `uv run pytest -q` | 75 tests: units, runtime extras, providers, review regressions, live server + SSE, CLI, MCP, automations, channels, teams & topics |
+| `uv run guild prove [--json] [--only name]` | 18 deterministic end-to-end invariants |
 | `make build` | WebUI + `uv build` (wheel/sdist include the built UI) |
 | `make docker` | Multi-stage Docker image |
 | `uv run guild demo` | Offline guided demo on `127.0.0.1:8787` |

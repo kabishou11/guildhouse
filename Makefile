@@ -6,7 +6,7 @@ help:
 	@echo "  make web       Build the WebUI into src/guildhouse/static"
 	@echo "  make test      Run the pytest suite"
 	@echo "  make lint      Run ruff"
-	@echo "  make prove     Run the 12-scenario invariant suite"
+	@echo "  make prove     Run the 18-scenario invariant suite"
 	@echo "  make build     Build wheel + sdist (runs web first)"
 	@echo "  make docker    Build the Docker image"
 	@echo "  make demo      Run the offline guided demo"
@@ -32,7 +32,7 @@ build: web
 	uv build
 
 docker:
-	docker build -t guildhouse:0.1.0 .
+	docker build -t guildhouse:0.2.0 .
 
 demo:
 	uv run guild demo

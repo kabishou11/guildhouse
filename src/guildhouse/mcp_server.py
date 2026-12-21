@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 
+from . import __version__
 from .config import load_config
 
 _MAX_WAIT = 120
@@ -167,7 +168,7 @@ def build_server(data_dir: Path, url: str | None = None):
             "budgeted; sensitive-file access requires a human approval that you cannot grant yourself. "
             "Poll guildhouse_get_run while a run is in progress."
         ),
-        version="0.1.0",
+        version=__version__,
     )
 
     @server.tool(

@@ -60,12 +60,12 @@ Internal messages are normalized (`system`, `user`, `assistant` with `tool_calls
 - **OpenAI-compatible**: assistant tool calls become `tool_calls[].function` with JSON-string arguments; tool results become `role: "tool"`. `max_tokens` is set from the charter's `max_output_tokens`. Usage reads `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens` (or `prompt_cache_hit_tokens`).
 - **Anthropic**: system messages are joined into `system`; assistant tool calls become `tool_use` blocks; consecutive tool results are merged into one `user` message of `tool_result` blocks (with `is_error`). Tools use `input_schema`. Usage reads `input_tokens`, `output_tokens`, `cache_read_input_tokens`.
 
-Adapters are **non-streaming** in v0.1. `mock` records every request it receives in memory for tests and `prove`.
+Adapters are **non-streaming** in v0.2. `mock` records every request it receives in memory for tests and `prove`.
 
 ## Errors, timeouts and retries
 
 - Non-2xx responses, network failures, missing API keys and malformed tool-call JSON raise `ProviderError`.
-- A provider error ends the run as `failed / provider_error` with a short message (≤ 500 chars). The budget reservation is released; no charge is recorded. **There are no automatic retries** in v0.1 — a retry is a human decision (assign again) so that side effects and spend stay predictable.
+- A provider error ends the run as `failed / provider_error` with a short message (≤ 500 chars). The budget reservation is released; no charge is recorded. **There are no automatic retries** in v0.2 — a retry is a human decision (assign again) so that side effects and spend stay predictable.
 - Requests time out after `timeout_s` (per provider). A client-side timeout is treated like any other provider error; the provider may still have processed the request, so treat unexplained call failures as possibly billed.
 
 ## Budget reservation with real providers

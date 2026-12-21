@@ -2,15 +2,19 @@
 
 All notable changes to Guildhouse are documented here. The format follows Keep a Changelog and SemVer.
 
-## [Unreleased]
+## [0.2.0] — 2026-12-21
+
+Second public release. CodexLoom-parity organisation layer — teams, topics, schedules, triggers and external
+channels — on top of a hardened core, relicensed to MITNC-1.0. Schema v5 (auto-migrates from v1); 75 pytest
+tests; 18 deterministic `guild prove` invariants.
 
 ### Added — governed channels (schema v5)
 
 - Connections (`mock`, `slack`, `feishu`, signed `webhook` bridge) with env-var-only secret configuration; agent addresses; conversation candidates never authorise anything; memberships start paused with purpose/role/guidance, trigger/reply/outbound policies, trust domain and versioning.
-- Inbound pipeline: provider verification (Slack v0 signature + timestamp, Feishu verification token, generic HMAC) → deduped inbox → active membership & trigger policy → context-injected, untrusted-wrapped durable message → normal root run.
+- Inbound pipeline: provider verification (Slack v0 signature + timestamp, Feishu verification token, generic HMAC) → deduped inbox → active membership & trigger policy → context-injected, untrusted-wrapped durable message → normal root run. Inbound channel text is scanned for injection patterns and flagged on the run.
 - Outbound pipeline: final-answer-only replies queued to outbox when policy allows; leased worker (60 s lease, owner fencing), 3 attempts with exponential backoff, manual retry, proactive sends only with `outbound_policy=proactive`.
 - Provider adapters with MockTransport-tested HTTP: Slack Events API + `chat.postMessage`, Feishu event subscription + tenant token + message reply, generic signed webhook bridge, offline mock simulator.
-- REST API, **Channels** WebUI page (new-channel form, memberships + candidate prefill, address book, simulator, live inbox/outbox with retry), schema v5 migration, docs/channels.md, 5 new tests (75 total).
+- REST API, **Channels** WebUI page (new-channel form, memberships + candidate prefill, address book, simulator, live inbox/outbox with retry), docs/channels.md, 5 new tests (75 total).
 
 ### Added — schedules & triggers (schema v4)
 
@@ -19,6 +23,13 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - REST API for schedules/triggers, `guild schedule …` / `guild trigger …` CLI, and the **Automations** WebUI page.
 - Schema v4 migration (message origin/occurrence/budget_cap columns, schedules, triggers); 9 new tests (70 total).
 
+### Added — organisation layer: teams, groups & topics (schema v2)
+
+- Reporting lines (`org_relations`: one manager per agent, no cycles) and collaboration groups with responsibilities; audited; Team page with org chart, delegation map and inline editing; `guild team …` CLI.
+- Topics: durable coordination records with responsible agent, participants, versioned brief (optimistic `if_version`), `waiting_on`, `result_ready`, archive/reopen, links, contiguous causal activity log, FTS indexing; REST API, CLI, `/topics` and `/topics/:id` UI pages.
+- `topic_update` agent tool with engine-enforced permissions (responsible vs participant vs non-member) and optimistic-version conflict errors.
+- Schema v2 migration (`migrations/v2.sql`) with automatic upgrade from v1 and a v1 fixture test.
+
 ### Fixed — second code-review pass (security & concurrency, R-21..R-25)
 
 - Agent message chains are bounded: self-messaging rejected; `source_run_id/chain_id/chain_hop` tracked; `messaging.max_hops` (2), `max_chain_messages` (4) and `inbound_budget_usd` ($0.25) enforced; schema v3 migration.
@@ -26,25 +37,9 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - Scheduler fairness: paused recipients/agents and busy roots are filtered in SQL with keyset pagination, so parked work can no longer starve later runs/messages; orphaned children cancelled explicitly.
 - Sensitive-path predicate checks every path component (files named `secrets` / `.secrets` / `credentials`, files inside `.env/`).
 - Token first-start race hardened: wait briefly for a concurrent writer, never overwrite an existing token, fail cleanly if stuck empty.
-- 10 new regression tests (`tests/test_security_round2.py`, 61 total); CHANGELOG/tests counts updated.
+- 10 new regression tests (`tests/test_security_round2.py`, 61 total at that point).
 
-### Changed — license
-
-- Repository relicensed from Apache-2.0 to **MITNC-1.0 (MIT + NO CLAUDE)** ([LICENSE](LICENSE), SPDX
-  `LicenseRef-MITNC-1.0`, canonical text from https://github.com/the-shop/mitnc). MIT-style terms for everyone except
-  Anthropic, PBC and its affiliates. v0.1.0 release artifacts published earlier remain Apache-2.0. Package metadata now
-  uses PEP 639 `license = "LicenseRef-MITNC-1.0"` / `license-files = ["LICENSE"]`; READMEs, UI footers, hero and docs
-  updated.
-
-
-### Added — v0.2 organisation layer (PR: team & topics)
-
-- Reporting lines (`org_relations`: one manager per agent, no cycles) and collaboration groups with responsibilities; audited; Team page with org chart, delegation map and inline editing; `guild team …` CLI.
-- Topics: durable coordination records with responsible agent, participants, versioned brief (optimistic `if_version`), `waiting_on`, `result_ready`, archive/reopen, links, contiguous causal activity log, FTS indexing; REST API, CLI, `/topics` and `/topics/:id` UI pages.
-- `topic_update` agent tool with engine-enforced permissions (responsible vs participant vs non-member) and optimistic-version conflict errors.
-- Schema v2 migration (`migrations/v2.sql`) with automatic upgrade from v1 and a v1 fixture test.
-
-### Fixed — v0.1.0 code-review hardening (see docs/CODE_REVIEW.md)
+### Fixed — first code-review pass (R-01..R-20, see docs/CODE_REVIEW.md)
 
 - Delegated child reports now redact evidence excerpts for sensitive paths and redact injection-flag excerpts from
   sensitive reads, so approved secret values never cross into a parent agent's context.
@@ -60,9 +55,30 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - Contracting fixes: read_file line-range errors, newest-2000 event tail + truncation flag, today's spend, typed message
   validation, CLI deny text, `prove --only` validation, bounded login limiter.
 
+### Changed — license
+
+- Repository relicensed from Apache-2.0 to **MITNC-1.0 (MIT + NO CLAUDE)** ([LICENSE](LICENSE), SPDX
+  `LicenseRef-MITNC-1.0`, canonical text from https://github.com/the-shop/mitnc). MIT-style terms for everyone except
+  Anthropic, PBC and its affiliates. v0.1.0 release artifacts published earlier remain Apache-2.0. Package metadata now
+  uses PEP 639 `license = "LicenseRef-MITNC-1.0"` / `license-files = ["LICENSE"]`; READMEs, UI footers, hero and docs
+  updated.
+
+### Changed — proofs & docs
+
+- `guild prove` grew from 12 to **18** deterministic scenarios (`topics_versioning`, `message_chain_limits`,
+  `schedule_idempotency`, `webhook_trigger_security`, `github_trigger_baseline`, `channel_roundtrip`).
+- New guides: `docs/team-and-topics.md`, `docs/automations.md`, `docs/channels.md`; README/README.zh-CN, comparison,
+  architecture, security, CLI and MCP docs refreshed for v0.2; WebUI screenshots refreshed.
+
+### Upgrade notes
+
+- Databases at schema v1 upgrade automatically to v5 on first open (additive migrations only; existing data preserved).
+- `GUILDHOUSE_DRAIN_SECONDS` defaults to 10 s in `serve`/`demo`; set `0` for immediate stop on shutdown.
+- Anthropic/OpenAI usage billing changed for cached-token responses: cached tokens are no longer counted twice.
+
 ## [0.1.0] — 2026-12-21
 
-First public release: a local-first, self-hosted governed runtime for long-lived AI agent teams.
+First public release (Apache-2.0): a local-first, self-hosted governed runtime for long-lived AI agent teams.
 
 ### Added
 
@@ -82,5 +98,4 @@ First public release: a local-first, self-hosted governed runtime for long-lived
 
 - Single process per data directory; no multi-node/HA; no multi-tenant auth.
 - Provider adapters are non-streaming; token estimation is character-based.
-- No Schedules, Triggers, Topics, external channels, write tools or network tools yet (roadmap).
-- No event retention/compaction; no PyPI publication (install from the release wheel or source).
+- No Schedules, Triggers, Topics or external channels yet (added in 0.2.0); no event retention/compaction.

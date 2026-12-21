@@ -18,7 +18,7 @@ guild [--data DIR] [--url URL] [--json] COMMAND [ARGS]
 | `guild token` | Print the owner token for the data dir. |
 | `guild serve [--host H] [--port P]` | Start the control plane, REST/SSE API and WebUI (default `127.0.0.1:8787`). Prints the URL and token. Non-loopback hosts require `GUILDHOUSE_ALLOW_REMOTE=1`. |
 | `guild demo [--port 8787] [--open] [--no-serve]` | Seed the offline demo under `<data>/demo` (workspace, three agents, one fresh assignment) and serve it. `--no-serve` seeds and prints JSON ids only. |
-| `guild prove [--only a,b] [--json]` | Run the 12 deterministic invariant scenarios in throwaway temp dirs. Exit 1 if any fails. |
+| `guild prove [--only a,b] [--json]` | Run the 18 deterministic invariant scenarios in throwaway temp dirs. Exit 1 if any fails. |
 | `guild mcp` | Run the MCP stdio server (needs the optional extra, e.g. `uv pip install 'guildhouse[mcp]'`). |
 | `guild version` | Print the version. |
 

@@ -143,7 +143,7 @@ table (schema v4). `guild audit verify` covers them like any other action.
 ## Limits and non-goals
 
 - Schedules target one agent with one prompt; fan-out is still done by the agent via `delegate`.
-- Pollers are single-process (like the rest of v0.1): a data directory is owned by one runtime. Multiple runtimes would
+- Pollers are single-process (like the rest of v0.2): a data directory is owned by one runtime. Multiple runtimes would
   need leader election; the occurrence keys make the message side idempotent regardless.
 - GitHub polling is list-based (30 newest open PRs / 30 newest runs per poll) with a `seen` map, not a full webhook
   receiver or event log; extremely busy repositories should filter with labels/branches/conclusions or use a webhook

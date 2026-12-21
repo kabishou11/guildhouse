@@ -23,7 +23,7 @@ ledger. Every action lands in a hash-chained audit log.
 
 **CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
 
-[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--12-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--18-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
@@ -36,7 +36,7 @@ ledger. Every action lands in a hash-chained audit log.
 ### Option A — zero-key demo from a release wheel
 
 ```sh
-pip install https://github.com/kabishou11/guildhouse/releases/download/v0.1.0/guildhouse-0.1.0-py3-none-any.whl
+pip install https://github.com/kabishou11/guildhouse/releases/download/v0.2.0/guildhouse-0.2.0-py3-none-any.whl
 guild demo
 ```
 
@@ -75,7 +75,7 @@ guild --data ~/.guildhouse/demo approvals ls
 guild --data ~/.guildhouse/demo run ls
 guild --data ~/.guildhouse/demo search retry
 guild --data ~/.guildhouse/demo audit verify
-guild --data ~/.guildhouse/demo prove     # 12 invariants, offline, ~2s
+guild --data ~/.guildhouse/demo prove     # 18 invariants, offline, ~4s
 ```
 
 ---
@@ -87,7 +87,7 @@ feel like an organization. Guildhouse is built for the next question: *can that 
 Here is the honest, pinned comparison. CodexLoom facts refer to commit
 [`332d4a8`](https://github.com/yan5xu/codexloom/commit/332d4a853719285aa5cfd8120c35fa804add4254) (2026-08-20, 394★ at the time of writing).
 
-| | CodexLoom @ `332d4a8` | Guildhouse v0.1 |
+| | CodexLoom @ `332d4a8` | Guildhouse v0.2 |
 |---|---|---|
 | **License** | Elastic License 2.0 — source-available, no hosted-service use ([LICENSE](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/LICENSE)) | **MITNC-1.0** (MIT + NO CLAUDE): MIT-style terms for everyone **except Anthropic, PBC and its affiliates** ([LICENSE](LICENSE), SPDX `LicenseRef-MITNC-1.0`) |
 | **Runtime** | Built on Codex: wraps a shared `codex app-server` ([README](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/README.md), [handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)) | **Built-in governed loop** — no CLI lock-in |
@@ -98,11 +98,16 @@ Here is the honest, pinned comparison. CodexLoom facts refer to commit
 | **Durable state** | JSON/NDJSON file ledgers ([handbook](https://github.com/yan5xu/codexloom/blob/332d4a853719285aa5cfd8120c35fa804add4254/docs/handbook.md)) | **SQLite WAL**: short single-writer transactions, CAS attempt fencing, resumable checkpoints, gap-free event sequence |
 | **Crash semantics** | Not part of the documented durability model at this commit | A model call in flight at crash time becomes `outcome_unknown`: its reservation is charged, it is **never silently re-dispatched**. Committed tool/child/artifact steps never repeat |
 | **History search** | Open backlog item ([issue #91](https://github.com/yan5xu/codexloom/issues/91)) | **FTS5 trigram + LIKE fallback** for 2-char CJK; snippets, agent and kind filters |
-| **Receipts** | Its audit tracks open restore/CI gates (F-10 partial, F-16 open) | **Hash-chained audit log** (`guild audit verify`), usage ledger, hard tree budgets, **`guild prove`** 12-invariant suite |
+| **Receipts** | Its audit tracks open restore/CI gates (F-10 partial, F-16 open) | **Hash-chained audit log** (`guild audit verify`), usage ledger, hard tree budgets, **`guild prove`** 18-invariant suite |
 
-**What CodexLoom still does that Guildhouse does not (yet):** external channels (Feishu / Slack / Parall), Schedules,
-persistent Triggers, Topics, continuity across Codex Desktop & Mobile, a much more mature UI and a real community.
-Those are on our [roadmap](#roadmap--not-in-v01). CodexLoom deserves credit for proving the category.
+**What CodexLoom still does that Guildhouse does not:** runs on Codex CLI, so its agents share your Codex login,
+sandbox and coding tools; continuity across Codex Desktop & Mobile; a native Parall adapter (Guildhouse covers
+external conversations through Slack, Feishu, a signed webhook bridge and a mock simulator); backup/restore tooling;
+a much more mature UI and a real community. Since v0.2 Guildhouse covers the rest of the surface — reporting lines,
+collaboration groups, **Topics**, **Schedules**, signed and GitHub **Triggers**, and governed **Channels** — so the
+comparison is now close to like-for-like on features and clearly ahead on governance, durability and licenses.
+CodexLoom deserves credit for proving the category; see [docs/comparison.md](docs/comparison.md) for the itemised
+scorecard.
 
 > Guildhouse is an independent project. No code or prose from CodexLoom was copied (its license is ELv2, ours is
 > MITNC-1.0). Every CodexLoom statement above is pinned to a public permalink and re-checkable; read
@@ -110,7 +115,7 @@ Those are on our [roadmap](#roadmap--not-in-v01). CodexLoom deserves credit for 
 
 ---
 
-## `guild prove` — 12 invariants, not claims
+## `guild prove` — 18 invariants, not claims
 
 Anyone can write "secure" and "durable" in a README. Guildhouse ships the checks:
 
@@ -128,7 +133,13 @@ $ uv run guild prove
 ✓ audit_chain_and_seq      8 events gap-free; chain of 9 entries verified; tamper detected at seq 1
 ✓ search_cjk_english       trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work
 ✓ api_auth_and_artifacts   401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated
-12/12 invariants hold
+✓ topics_versioning        brief v2 with optimistic lock; participant/responsible permissions; waiting→result; FTS + contiguous activity
+✓ message_chain_limits     hop-1 chain stopped with policy_denied; inbound session capped at $0.05
+✓ schedule_idempotency     fired once from a past slot; replay deduped; next slot coalesced beyond now; budget cap applied
+✓ webhook_trigger_security bad HMAC 401; unmatched condition ignored; delivery deduped; one-shot 409; prompt rendered once
+✓ github_trigger_baseline  first poll baselined the existing PR; new + updated PRs fired once each with rendered prompts
+✓ channel_roundtrip        candidate → paused membership → mention queued → wrapped/flagged run → final-only reply
+18/18 invariants hold
 ```
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
@@ -184,10 +195,12 @@ More detail, sequence diagrams and the schema: [docs/architecture.md](docs/archi
 | `search_text` | Literal or regex search | ≤ 50 hits, skips binary/large files, **skips sensitive files entirely** |
 | `write_artifact` | Publish a deliverable to the artifact store | Simple filename, ≤ 256 KB, never touches the workspace, idempotent per tool call |
 | `delegate` | Spawn bounded child runs | Role allowlist, depth ≤ 2, per-run dispatch/parallel caps, scope ⊆ parent, tools ⊆ parent |
-| `send_message` | Queue durable work for a teammate | Recipient allowlist; returns immediately |
+| `send_message` | Queue durable work for a teammate | Recipient allowlist, `max_hops`/`max_chain_messages` chain limits, per-inbound-session budget cap; returns immediately |
+| `topic_update` | Update a Topic's brief, waiting state, result or add a note | Responsible agent: brief / waiting_on / result_ready; participant: note only; `if_version` optimistic lock |
 
-**There is no shell tool, no network tool, no workspace-write tool, and no generic MCP tool bridge in v0.1.**
-Everything an agent can do is on that list.
+**There is no shell tool, no network tool, no workspace-write tool, and no generic MCP tool bridge in v0.2.**
+Everything an agent can do is on that list — external channels are inbound-only conversations that create normal
+governed runs, not a network capability for a run.
 
 - **Local-first control plane.** `127.0.0.1:8787` by default. Every API route except `/api/v1/health` requires `Authorization: Bearer <token>` (auto-generated, mode `0600`, constant-time compared, failed attempts rate-limited). No wildcard CORS; state-changing requests with a foreign `Origin` get `403`. Non-loopback binds are refused unless `GUILDHOUSE_ALLOW_REMOTE=1`.
 - **Browser hygiene.** Strict CSP, `X-Frame-Options: DENY`, `nosniff`, no raw HTML rendering of model output, artifacts only by id and always as `Content-Disposition: attachment` on `/raw`.
@@ -222,7 +235,7 @@ input_per_mtok = 3.00
 output_per_mtok = 15.00
 ```
 
-Then set a charter's `model` to `openai/gpt-4.1-mini` or `anthropic/claude-sonnet-4-5`. The v0.1 adapters are
+Then set a charter's `model` to `openai/gpt-4.1-mini` or `anthropic/claude-sonnet-4-5`. The v0.2 adapters are
 non-streaming request/response; failed or unpriced calls fail the run with `provider_error` (no blind retries).
 Token counts for budget reservation are conservative estimates; overage flips the tree stop flag. See
 [docs/providers.md](docs/providers.md).
@@ -238,7 +251,11 @@ guild assign AGENT "goal" [--budget 0.5] [--wait]
 guild run ls | show RUN_ID | cancel RUN_ID
 guild approvals ls | approve ID [--reason …] | deny ID [--reason …]
 guild msg send AGENT "body" [--subject …] | msg ls AGENT
-guild search "query" [--agent NAME] [--kind report|message|artifact]
+guild team relations | relate PARENT CHILD | unrelate ID | groups | group new NAME … | group add GROUP AGENT
+guild topic ls | show ID | new --title … --responsible AGENT | brief ID --summary … | waiting ID --on … | result ID | archive ID
+guild schedule ls | new AGENT NAME --cron "0 9 * * 1-5" --prompt … | pause ID | resume ID | run ID
+guild trigger ls | new-webhook AGENT NAME --prompt … | new-github AGENT NAME … | enable ID | disable ID
+guild search "query" [--agent NAME] [--kind report|message|artifact|topic]
 guild usage [--group-by agent|model|day]
 guild audit verify | ls | export [--out audit.ndjson]
 ```
@@ -248,8 +265,11 @@ running server over HTTP using `<data>/token`; global flags are `--data`, `--url
 e.g. `guild --data ~/.guildhouse/demo --json run ls`). Full reference: [docs/cli.md](docs/cli.md).
 
 The REST API lives under `/api/v1` (agents, charters, assignments, messages, runs, approvals, artifacts, search,
-usage, audit, org, config) plus `GET /api/v1/sessions/{id}/stream?after_seq=N` for SSE. The stream replays committed
-events from the cursor and then tails; reconnect with `Last-Event-ID` or `after_seq` and nothing is lost or doubled.
+usage, audit, org, team, topics, schedules, triggers, channels, config) plus `GET /api/v1/sessions/{id}/stream?after_seq=N`
+for SSE. The stream replays committed events from the cursor and then tails; reconnect with `Last-Event-ID` or
+`after_seq` and nothing is lost or doubled. Two public, signature-verified ingress routes sit outside bearer auth:
+`POST /api/v1/hooks/{trigger_id}` (HMAC-SHA256) and `POST /api/v1/channels/{channel_id}/events` (Slack / Feishu /
+Generic HMAC).
 
 **MCP (stdio).** Any MCP client — Claude Code, Codex, Cursor — can use the office as a team of long-lived agents.
 Install the extra (`pip install 'guildhouse[mcp]'` or `uv sync --extra mcp`), keep `guild serve`/`guild demo`
@@ -279,18 +299,33 @@ deliberately not an MCP tool** — a model must not be able to approve its own s
 | | |
 |---|---|
 | ![Agent file](docs/assets/screenshot-agent.png) **Agent file** — charter, delegation policy, budget, durable messages, assign composer | ![Ledger](docs/assets/screenshot-ledger.png) **Ledger** — usage by agent, daily burn, hash-chained audit explorer |
-| ![Search](docs/assets/screenshot-search.png) **Search** — FTS5 snippets across reports, messages and artifacts | ![Artifact](docs/assets/screenshot-artifact.png) **Artifact review** — rendered `review.md` from the demo run |
+| ![Search](docs/assets/screenshot-search.png) **Search** — FTS5 snippets across reports, messages, artifacts and topics | ![Artifact](docs/assets/screenshot-artifact.png) **Artifact review** — rendered `review.md` from the demo run |
+| ![Team](docs/assets/screenshot-team.png) **Team** — reporting lines, delegation map, collaboration groups with responsibilities | ![Topics](docs/assets/screenshot-topics.png) **Topics** — coordination records with a versioned brief, waiting state and result-ready boundary |
+| ![Topic detail](docs/assets/screenshot-topic.png) **Topic detail** — brief editor, participants, links, contiguous activity log | ![Automations](docs/assets/screenshot-automations.png) **Automations** — cron schedules with IANA timezones and signed webhook / GitHub triggers |
+| ![Channels](docs/assets/screenshot-channels.png) **Channels** — connections, memberships, inbox, leased outbox with retry, mock simulator | ![Approvals](docs/assets/screenshot-approvals.png) **Approvals** — single-use seals for sensitive reads with the exact request |
+| ![Triggers](docs/assets/screenshot-triggers.png) **Triggers** — HMAC webhook endpoint with conditions, secret and prompt template | ![Sign-in](docs/assets/screenshot-login.png) **Owner sign-in** — token-gated from the first screen, no telemetry |
 
 ---
 
-## Roadmap & not in v0.1
+## What's in v0.2, and what is still out
 
-**Deliberately not in v0.1** (so the core could be made boringly reliable first): external channels (Feishu / Slack /
-Telegram), workspace write tools or sandboxed execution, network egress tools, multi-tenant auth or multi-node workers,
-vector/semantic memory, provider-side streaming, an Anthropic `/v1/messages` ingress gateway for pointing Claude Code
-at Guildhouse, importing Codex/Claude thread history, and a PyPI release. (Topics, reporting lines, collaboration
-groups, schedules, webhook/GitHub triggers and channels — mock, Slack, Feishu/Lark, signed webhook bridge — have landed
-on `main`.)
+**New in v0.2.0** (all on by default, all covered by tests and `guild prove`):
+- **Organisation layer** — reporting lines (one manager per agent, no cycles), collaboration groups, and **Topics** with
+  versioned briefs, optimistic locking, `topic_update` permissions and FTS indexing. [docs/team-and-topics.md](docs/team-and-topics.md)
+- **Automations** — cron **Schedules** (IANA timezones, idempotent occurrences, run coalescing, optional budget caps)
+  and **Triggers** (HMAC webhooks with conditions and delivery dedupe; polled GitHub PR / workflow-run triggers with a
+  first-poll baseline). [docs/automations.md](docs/automations.md)
+- **Governed Channels** — Slack, Feishu/Lark, a signed webhook bridge and an offline mock simulator; memberships start
+  paused; inbound messages are verified, deduped, untrusted-wrapped and flagged; only final answers leave, through a
+  leased outbox with retries. [docs/channels.md](docs/channels.md)
+- **Hardening** — 25 published code-review findings (24 fixed, 1 documented POSIX-only limitation),
+  bounded agent message chains, read tools moved out of the write transaction, regex timeouts and scan budgets,
+  schema migrations v1→v5 with automatic upgrade.
+
+**Deliberately still out of scope:** shell or workspace-write tools, network egress tools, sandboxed code execution,
+multi-tenant auth or multi-node workers, vector/semantic memory, provider-side streaming, encrypted Feishu events,
+a native Parall adapter, Telegram, an Anthropic `/v1/messages` ingress gateway for pointing Claude Code at Guildhouse,
+importing Codex/Claude thread history, and a PyPI release.
 
 **Next, roughly in order:**
 1. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
@@ -304,4 +339,4 @@ on `main`.)
 - **License:** [MITNC-1.0](LICENSE) (MIT + NO CLAUDE, SPDX `LicenseRef-MITNC-1.0`). MIT-style permissions for everyone except Anthropic, PBC and its affiliates; independent developers and companies can self-host, embed, modify and offer it as a service. See `LICENSE` for the exact exclusion and flow-down terms. Artifacts of v0.1.0 published before 2026-12-21 remain under Apache-2.0; `main` and later releases are MITNC-1.0.
 - **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
-<p align="center"><sub>Guildhouse v0.1.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>
+<p align="center"><sub>Guildhouse v0.2.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>

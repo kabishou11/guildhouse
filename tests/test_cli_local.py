@@ -44,7 +44,7 @@ def test_prove_command_json(tmp_path):
     res = runner.invoke(app, ["--data", str(tmp_path / "gh"), "prove", "--json"])
     assert res.exit_code == 0, res.output
     data = json.loads(res.output)
-    assert data["passed"] == data["total"] == 12
+    assert data["passed"] == data["total"] == 18
     assert all(r["ok"] for r in data["results"])
     res = runner.invoke(app, ["--data", str(tmp_path / "gh"), "prove", "--only", "search_cjk_english"])
     assert res.exit_code == 0 and "1/1" in res.output

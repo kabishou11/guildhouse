@@ -22,11 +22,11 @@ Helpful reports include:
   overspend, crash-induced duplicate effect, XSS).
 
 We aim to acknowledge within a few days and will credit reporters in the advisory unless you prefer otherwise. This is
-a small v0.1 project, so please calibrate disclosure timelines accordingly.
+a small v0.2 project, so please calibrate disclosure timelines accordingly.
 
 ## Scope
 
-**In scope (v0.1):**
+**In scope (v0.2):**
 
 - Authentication / Origin / CORS bypass on the HTTP API or SSE stream.
 - Path jail escapes via `read_file`, `list_files`, `search_text` (traversal, absolute paths, symlinks, scope widening).
@@ -52,7 +52,7 @@ a small v0.1 project, so please calibrate disclosure timelines accordingly.
 
 ## Automated checks
 
-`uv run guild prove` runs 12 invariant scenarios including `path_jail`, `approval_gate`,
-`scope_depth_inheritance`, `budget_hard_stop`, `crash_recovery`, `cancel_cascade`, `audit_chain_and_seq` and
-`api_auth_and_artifacts`. CI runs it together with the pytest suite (unit, adapter, fault-injection, live HTTP/SSE) and
+`uv run guild prove` runs 18 invariant scenarios including `path_jail`, `approval_gate`,
+`scope_depth_inheritance`, `budget_hard_stop`, `crash_recovery`, `cancel_cascade`, `audit_chain_and_seq`,
+`api_auth_and_artifacts`, `message_chain_limits`, `webhook_trigger_security` and `channel_roundtrip`. CI runs it together with the pytest suite (unit, adapter, fault-injection, live HTTP/SSE) and
 builds the Docker image.

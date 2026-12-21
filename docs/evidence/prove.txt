@@ -1,17 +1,23 @@
-                                                    guild prove — 12/12 invariants hold                                                    
-┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃    ┃ Scenario                ┃  ms ┃ Evidence                                                                                           ┃
-┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ ✓  │ happy_path_isolation    │  47 │ 3-run tree completed; 1 artifact; children saw only their briefs                                   │
-│ ✓  │ parallel_fanout         │  46 │ both children reached the async barrier concurrently                                               │
-│ ✓  │ path_jail               │  46 │ 3 escapes denied, sensitive search skipped, valid read kept                                        │
-│ ✓  │ approval_gate           │ 126 │ suspend → approve → resume; deny yields honest error; double decision rejected                     │
-│ ✓  │ scope_depth_inheritance │  49 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                 │
-│ ✓  │ budget_hard_stop        │  50 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                       │
-│ ✓  │ crash_recovery          │ 167 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls  │
-│ ✓  │ cancel_cascade          │ 645 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                │
-│ ✓  │ untrusted_envelope      │  47 │ envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence           │
-│ ✓  │ audit_chain_and_seq     │  50 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                           │
-│ ✓  │ search_cjk_english      │  49 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                   │
-│ ✓  │ api_auth_and_artifacts  │ 292 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated │
-└────┴─────────────────────────┴─────┴────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                          guild prove — 18/18 invariants hold                                                           
+┏━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃    ┃ Scenario                 ┃   ms ┃ Evidence                                                                                                      ┃
+┡━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
+│ ✓  │ happy_path_isolation     │   49 │ 3-run tree completed; 1 artifact; children saw only their briefs                                              │
+│ ✓  │ parallel_fanout          │   48 │ both children reached the async barrier concurrently                                                          │
+│ ✓  │ path_jail                │   48 │ 3 escapes denied, sensitive search skipped, valid read kept                                                   │
+│ ✓  │ approval_gate            │  124 │ suspend → approve → resume; deny yields honest error; double decision rejected                                │
+│ ✓  │ scope_depth_inheritance  │   50 │ tools/scope narrowed, depth-2 child lost delegate, depth-3 blocked                                            │
+│ ✓  │ budget_hard_stop         │   47 │ stopped after 2 calls at $1.0640 of $2.00; ledger reconciled                                                  │
+│ ✓  │ crash_recovery           │  137 │ mid-call crash → outcome_unknown (no retry); post-commit crash → resumes with 1 artifact, 2 calls             │
+│ ✓  │ cancel_cascade           │  641 │ 3-run tree cancelled; approval expired; no calls after cancel; reservations cleared                           │
+│ ✓  │ untrusted_envelope       │   47 │ envelope escaped and nonce-tagged; 4+ injection flags recorded without dropping evidence                      │
+│ ✓  │ audit_chain_and_seq      │   52 │ 8 events gap-free; chain of 9 entries verified; tamper detected at seq 1                                      │
+│ ✓  │ search_cjk_english       │   47 │ trigram found 4-char CJK, LIKE fallback found 2-char CJK, English + filters work                              │
+│ ✓  │ api_auth_and_artifacts   │  209 │ 401/403 enforced, no wildcard CORS, artifact served as attachment, no path leak, remote bind gated            │
+│ ✓  │ topics_versioning        │   17 │ brief v2 with optimistic lock; participant/responsible permissions; waiting→result; FTS + contiguous activity │
+│ ✓  │ message_chain_limits     │  247 │ hop-1 chain stopped with policy_denied; inbound session capped at $0.05                                       │
+│ ✓  │ schedule_idempotency     │   34 │ fired once from a past slot; replay deduped; next slot coalesced beyond now; budget cap applied               │
+│ ✓  │ webhook_trigger_security │   57 │ bad HMAC 401; unmatched condition ignored; delivery deduped; one-shot 409; prompt rendered once               │
+│ ✓  │ github_trigger_baseline  │ 1279 │ first poll baselined the existing PR; new + updated PRs fired once each with rendered prompts                 │
+│ ✓  │ channel_roundtrip        │  332 │ candidate → paused membership → mention queued → wrapped/flagged run → final-only reply sent via outbox       │
+└────┴──────────────────────────┴──────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

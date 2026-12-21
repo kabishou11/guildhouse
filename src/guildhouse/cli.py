@@ -155,7 +155,7 @@ def init(
         "Next:",
         "  [bold]guild demo[/bold]      zero-key guided demo with a scripted offline model",
         "  [bold]guild serve[/bold]     start the control plane + WebUI on 127.0.0.1:8787",
-        "  [bold]guild prove[/bold]     run the 12-scenario invariant suite",
+        "  [bold]guild prove[/bold]     run the 18-scenario invariant suite",
     ]
     if show_token:
         panel += ["", f"[bold]Owner token[/bold]  [yellow]{cfg.token}[/yellow]"]
@@ -267,7 +267,7 @@ def prove(
     only: str = typer.Option(None, "--only", help="Comma-separated scenario names."),
     json_out: bool = typer.Option(False, "--json", help="Print raw JSON."),
 ) -> None:
-    """Run the deterministic invariant suite (12 scenarios, offline mock provider)."""
+    """Run the deterministic invariant suite (18 scenarios, offline mock provider)."""
     from .prove import run_proofs
 
     c: CliCtx = ctx.obj

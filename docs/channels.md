@@ -112,7 +112,7 @@ Config (optional, defaults shown): `verification_token_env=FEISHU_VERIFICATION_T
 - Egress obtains/caches a `tenant_access_token`, then replies to the original message with
   `POST /open-apis/im/v1/messages/{message_id}/reply` (or sends to the chat for proactive messages). Feishu returns the
   new `message_id`, stored as `feishu:<id>`.
-- **Limitation**: encrypted events (Encrypt Key / AES) are not implemented in v0.1 channel support — use verification
+- **Limitation**: encrypted events (Encrypt Key / AES) are not implemented in v0.2 channel support — use verification
   token mode. Group reply threading uses Feishu's reply API on the inbound `message_id` (threads are represented by
   replies to the original message).
 
@@ -154,7 +154,7 @@ Config: `send_url` (required http/https), `secret_env` (default `GUILDHOUSE_WEBH
 The **Channels** page in the WebUI drives all of this: channel cards, new-channel form with provider-specific env-var
 fields, membership editor with candidate prefill, address book, mock simulator, and live inbox/outbox lists with retry.
 
-## Limits & non-goals (v0.1 channels)
+## Limits & non-goals (v0.2 channels)
 
 - One active membership per conversation (channel, conversation id) — a group delegates to one Interface Agent, which
   can use delegation/topics internally.
