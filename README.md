@@ -23,7 +23,7 @@ ledger. Every action lands in a hash-chained audit log.
 
 **CodexLoom turned threads into an organization. Guildhouse gives that organization a governed runtime.**
 
-[Website](https://kabishou11.github.io/guildhouse/) · [Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--18-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
+[Website](https://www.kabishou.com/guildhouse/) · [Quickstart](#quickstart-60-seconds) · [How it beats CodexLoom](#why-guildhouse) · [`guild prove`](#guild-prove--18-invariants-not-claims) · [Architecture](docs/architecture.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md)
 
 <p align="center">
   <img src="docs/assets/screenshot-overview.png" alt="Guildhouse overview — delegation map, live runs, and a pending approval for a sensitive file" width="100%">
@@ -337,7 +337,7 @@ importing Codex/Claude thread history, and a PyPI release.
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md). `make install && make web`, then `make test`, `make lint`, `uv run guild prove`.
 - **Security:** please report vulnerabilities privately via GitHub Security Advisories — see [SECURITY.md](SECURITY.md). The threat model lives in [docs/security.md](docs/security.md).
 - **License:** [MITNC-1.0](LICENSE) (MIT + NO CLAUDE, SPDX `LicenseRef-MITNC-1.0`). MIT-style permissions for everyone except Anthropic, PBC and its affiliates; independent developers and companies can self-host, embed, modify and offer it as a service. See `LICENSE` for the exact exclusion and flow-down terms. Artifacts of v0.1.0 published before 2026-12-21 remain under Apache-2.0; `main` and later releases are MITNC-1.0.
-- **Website:** [kabishou11.github.io/guildhouse](https://kabishou11.github.io/guildhouse/) · **Launch kit:** [docs/launch-kit.md](docs/launch-kit.md)
+- **Website:** [kabishou11.github.io/guildhouse](https://www.kabishou.com/guildhouse/) · **Launch kit:** [docs/launch-kit.md](docs/launch-kit.md)
 - **Docs:** [Architecture](docs/architecture.md) · [Comparison](docs/comparison.md) · [Security](docs/security.md) · [Delegation](docs/delegation.md) · [Teams & Topics](docs/team-and-topics.md) · [Automations](docs/automations.md) · [Channels](docs/channels.md) · [Providers](docs/providers.md) · [CLI](docs/cli.md) · [MCP](docs/mcp.md) · [Code review](docs/CODE_REVIEW.md) · [Changelog](CHANGELOG.md)
 
 <p align="center"><sub>Guildhouse v0.2.0 — long-lived agents. Bounded delegation. Receipts for everything.</sub></p>
