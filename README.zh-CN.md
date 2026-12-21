@@ -137,7 +137,7 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 86 个 pytest 用例覆盖单元逻辑、
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 87 个 pytest 用例覆盖单元逻辑、
 模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。两轮对抗式代码审查共发现 25 项问题，其中 24 项已修复并有回归测试，1 项为已文档化的平台限制（仅 POSIX），见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
@@ -296,6 +296,7 @@ demo 数据目录用 `~/.guildhouse/demo`。暴露的工具：`guildhouse_list_a
 | ![Topic 详情](docs/assets/screenshot-topic.png) **Topic 详情**——brief 编辑、参与者、链接与连续活动日志 | ![自动化](docs/assets/screenshot-automations.png) **自动化**——cron 定时（IANA 时区）与签名 Webhook / GitHub Trigger |
 | ![渠道](docs/assets/screenshot-channels.png) **渠道**——连接、Membership、Inbox、带重试的租约 Outbox 与 mock 模拟器 | ![审批](docs/assets/screenshot-approvals.png) **审批**——敏感读取的一次性盖章与精确请求 |
 | ![Trigger](docs/assets/screenshot-triggers.png) **Trigger**——带条件、密钥与提示模板的 HMAC Webhook 端点 | ![登录](docs/assets/screenshot-login.png) **Owner 登录**——从第一屏起就要 token，无遥测 |
+| ![网关](docs/assets/screenshot-gateway.png) **网关**——带花费/速率上限的受作用域 Key、一次性密钥与实时调用日志 | |
 
 ---
 

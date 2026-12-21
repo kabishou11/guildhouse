@@ -144,7 +144,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (86 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (87 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -314,6 +314,7 @@ system prompt and only its governed read-only tools exist. Issue scoped `ghk_…
 | ![Topic detail](docs/assets/screenshot-topic.png) **Topic detail** — brief editor, participants, links, contiguous activity log | ![Automations](docs/assets/screenshot-automations.png) **Automations** — cron schedules with IANA timezones and signed webhook / GitHub triggers |
 | ![Channels](docs/assets/screenshot-channels.png) **Channels** — connections, memberships, inbox, leased outbox with retry, mock simulator | ![Approvals](docs/assets/screenshot-approvals.png) **Approvals** — single-use seals for sensitive reads with the exact request |
 | ![Triggers](docs/assets/screenshot-triggers.png) **Triggers** — HMAC webhook endpoint with conditions, secret and prompt template | ![Sign-in](docs/assets/screenshot-login.png) **Owner sign-in** — token-gated from the first screen, no telemetry |
+| ![Gateway](docs/assets/screenshot-gateway.png) **Gateway** — scoped keys with spend/rate limits, one-time secret and the live call log | |
 
 ---
 

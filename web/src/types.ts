@@ -583,3 +583,41 @@ export interface OutboxRow {
   created_at: string
   sent_at: string | null
 }
+
+// ---------------------------------------------------------------- gateway
+export interface GatewayKey {
+  id: string
+  name: string
+  key_prefix: string
+  allowed_agents: string[]
+  max_budget_usd: number | null
+  max_spend_usd: number | null
+  max_wait_s: number | null
+  rate_limit_rpm: number | null
+  calls_total: number
+  spend_usd: number
+  enabled: boolean
+  created_at: string
+  updated_at: string
+  last_used_at: string | null
+}
+
+export interface GatewayKeyCreated extends GatewayKey {
+  key: string
+}
+
+export interface GatewayCall {
+  id: string
+  key_id: string | null
+  key_name: string | null
+  caller: string
+  agent: string
+  agent_id: string
+  run_id: string
+  session_id: string
+  thread_key: string | null
+  run_status: RunStatus | null
+  termination_reason: string | null
+  cost_usd: number
+  created_at: string
+}

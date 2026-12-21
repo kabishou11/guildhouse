@@ -411,3 +411,32 @@ async def test_gateway_key_cumulative_spend_limit():
             rr = await client.post("/v1/messages", headers=hdr, json=msg)
             check(rr.status_code == 200, rr.text)
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_key_budget_ceiling_clamped_to_charter():
+    scripts = {"gw-clamp": _answer("Clamped answer.")}
+    agents = [agent_spec("scout", "gw-clamp", max_cost=0.2)]
+    async with Env("gk6", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "ceil", "allowed_agents": ["scout"], "max_budget_usd": 0.25})
+            check(r.status_code == 201, r.text)
+            secret = r.json()["key"]
+            hdr = {"x-api-key": secret}
+            msg = {"model": "agent:scout", "messages": [{"role": "user", "content": "Call under the key ceiling above the charter cap."}]}
+            # the key ceiling (0.25) is above the charter cap (0.2): default budget clamps to the charter cap
+            r = await client.post("/v1/messages", headers=hdr, json=msg)
+            check(r.status_code == 200, r.text)
+            session = state.db.fetchone("SELECT s.budget_cap_usd FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(abs(float(session["budget_cap_usd"]) - 0.2) < 1e-9, dict(session))
+            # a smaller explicit budget still wins; above the key ceiling is forbidden
+            r = await client.post("/v1/messages", headers=hdr, json={**msg, "metadata": {"guildhouse": {"budget_usd": 0.15}}})
+            check(r.status_code == 200, r.text)
+            session = state.db.fetchone("SELECT s.budget_cap_usd FROM runs r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?", (r.headers["x-guildhouse-run-id"],))
+            check(abs(float(session["budget_cap_usd"]) - 0.15) < 1e-9, dict(session))
+            r = await client.post("/v1/messages", headers=hdr, json={**msg, "metadata": {"guildhouse": {"budget_usd": 0.3}}})
+            check(r.status_code == 403 and r.json()["error"]["type"] == "permission_error", r.text)
+            check(state.service.audit_verify()["ok"], "audit chain broken")

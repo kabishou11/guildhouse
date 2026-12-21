@@ -50,7 +50,7 @@ guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gate
 | Key field | Effect on `/v1/messages` and `/v1/chat/completions` |
 |---|---|
 | `allowed_agents` | Empty = all agents. Otherwise the key may only call listed agents: `GET /v1/models` is filtered to them, calls to any other agent return `403 permission_error` **before** any run/message is created, and `GET /v1/gateway/runs/{id}` hides runs of other agents (`403`). |
-| `max_budget_usd` | Per-call budget ceiling. Without a request budget the key ceiling becomes the run cap; a smaller `metadata.guildhouse.budget_usd` is honoured; a larger one is `403 permission_error`. |
+| `max_budget_usd` | Per-call budget ceiling. Without a request budget the run cap is the key ceiling clamped to the agent's charter cap (so a key cap above the charter cap simply uses the charter cap); a smaller `metadata.guildhouse.budget_usd` is honoured; a larger one than the key ceiling is `403 permission_error`. |
 | `max_spend_usd` | **Cumulative** spend ceiling across all calls of this key, computed from the call log's tree costs (`spend_usd`). When `spend_usd` reaches the ceiling, new calls are rejected with `403 permission_error` before any run is created; below it, the per-call budget is clamped to the remaining allowance (`max_spend_usd − spend_usd`), so a run can never be admitted with a budget that could exceed the key's remaining allowance. A remainder too small for the next call's worst-case reservation fails that run with the normal budget stop. Raise/clear the ceiling or create a new key to continue. Admission uses ledger spend, so concurrent calls to the same key may race the ceiling slightly. |
 | `max_wait_s` | Wait ceiling (≤ 600). Clamps both the default wait and an explicit `metadata.guildhouse.wait_seconds`. |
 | `rate_limit_rpm` | Requests per minute (1–600) for model calls (`POST /v1/messages`, `POST /v1/chat/completions`) in a sliding 60 s window. Over the limit → `429 rate_limit_error` with `Retry-After: 60`, before any run is created. In-process and best-effort (resets on restart); `/v1/models`, run snapshots and the owner token are not limited. |
@@ -76,6 +76,9 @@ curl -s -H "Authorization: Bearer $OWNER_TOKEN" \
 `key` filters by key name or id (owner-token calls have `key_id: null`, `key_name: null`). Deleting a key keeps the
 history with `key_id` set to `null` and the `key_name` snapshot intact; `spend_usd` on keys is computed from the same
 call log.
+
+The **Gateway** page in the WebUI does all of this without curl: key cards with call/spend/limit meters, a create form
+with a one-time secret panel, pause/resume/delete, and the live call log with a key filter.
 
 For scoped keys the **verified key name is the caller**: `subject`/`origin_ref`/audit actor
 (`gateway:<name>`) use the key name and any self-declared `caller` header/metadata is ignored. Thread memory is
@@ -339,9 +342,9 @@ instead.
   it is not a vector store or shared team memory. For durable structured state across agents, use Topics
   (`topic_update`).
 - **Not token-by-token streaming.** Provider adapters are non-streaming; SSE events arrive after the run finishes.
-- **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget/wait
-  ceilings, a per-key request rate (in-process, resets on restart) and isolated thread namespaces, and count model
-  calls (`calls_total`), but there is no per-key spend dashboard, no per-key model/provider routing and no
-  distributed rate limiting.
+- **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget/spend/wait
+  ceilings, a per-key request rate (in-process, resets on restart) and isolated thread namespaces, and the Gateway page
+  / call log report per-key calls and spend — but there is no billing-grade per-model breakdown, no per-key
+  model/provider routing and no distributed rate limiting.
 - **Single process.** One data directory belongs to one runtime; the gateway lives in the same process as the
   REST API and WebUI.

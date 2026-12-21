@@ -527,7 +527,19 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
                 "permission_error",
                 f"budget_usd {budget} exceeds this gateway key's max_budget_usd ({principal.max_budget_usd})",
             )
-        budget = budget if budget is not None else principal.max_budget_usd
+        if budget is None:
+            # The key ceiling is an upper bound, not a mandate: never default above the agent's charter cap.
+            charter_cap: float | None = None
+            if agent_row is not None:
+                charter_row = conn.execute(
+                    "SELECT budget FROM charters WHERE agent_id = ? ORDER BY version DESC LIMIT 1", (agent_row["id"],)
+                ).fetchone()
+                if charter_row is not None:
+                    try:
+                        charter_cap = float(json.loads(charter_row["budget"] or "{}").get("max_cost_usd", 2.0))
+                    except (TypeError, ValueError):
+                        charter_cap = None
+            budget = principal.max_budget_usd if charter_cap is None else min(principal.max_budget_usd, charter_cap)
     if principal.max_spend_usd is not None:
         spent = state.gateway_keys.spend_for_key(principal.key_id or "")
         remaining = principal.max_spend_usd - spent
