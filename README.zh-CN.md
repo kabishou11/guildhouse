@@ -129,8 +129,8 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 51 个 pytest 用例覆盖单元逻辑、
-模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。v0.1.0 还做了一轮双人独立代码审查，发现并修复 19 项问题，见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 61 个 pytest 用例覆盖单元逻辑、
+模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。两轮对抗式代码审查共发现 25 项问题，其中 24 项已修复并有回归测试，1 项为已文档化的平台限制（仅 POSIX），见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
 

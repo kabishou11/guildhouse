@@ -120,6 +120,20 @@ guild --data ~/.guildhouse topic show tpc_…
 - Not automatic: creating or resolving a topic never sends messages or starts runs on its own. Pair it with
   `send_message`, approvals or schedules if work should be triggered.
 
+## Message chains and inbound budgets
+
+Beyond topics, agent-to-agent messaging is bounded so a prompt-injected agent cannot loop messages forever:
+
+- Self-messaging is rejected in charter validation.
+- Each agent-sent message records `source_run_id`, `chain_id` and `chain_hop`; sessions inherit them from the message
+  that started them.
+- `messaging.max_hops` (default 2, max 5) caps the forwarding depth of a chain; `messaging.max_chain_messages`
+  (default 4, max 20) caps how many agent-sent messages a chain may contain. Exceeding either returns a
+  `policy_denied` tool error asking the agent to finish and summarise.
+- Sessions started by an agent message are capped at `min(charter cap, messaging.inbound_budget_usd)` (default
+  `$0.25`), so the total spend of a chain is bounded even if agents ping-pong.
+
 Migration: schema **v2** creates the organisation and topic tables and adds `messages.topic_id` (reserved for causal
-message linking). Existing v1 databases are upgraded automatically on first open (`migrations/v2.sql`); newer schemas
-are refused.
+message linking); schema **v3** adds the message-chain columns (`messages.source_run_id/chain_id/chain_hop`,
+`sessions.chain_id/chain_hop`). Existing databases are upgraded automatically on first open (`migrations/v2.sql`,
+`migrations/v3.sql`); newer schemas are refused.

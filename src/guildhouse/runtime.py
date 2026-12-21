@@ -224,61 +224,95 @@ class Runtime:
         rows = self.db.fetchall("SELECT id FROM runs WHERE status = 'waiting_children' ORDER BY created_at ASC")
         for r in rows:
             self._reconcile_join(r["id"])
+        self._cancel_orphaned_children()
         self._dispatch_messages()
         self._start_eligible()
 
     def _dispatch_messages(self) -> None:
         with self.db.write() as conn:
+            # Filtering by agent status in SQL keeps paused recipients from occupying the
+            # batch limit and starving later messages for active agents.
             rows = conn.execute(
-                "SELECT * FROM messages WHERE status = 'queued' AND run_id IS NULL ORDER BY created_at ASC LIMIT 20"
+                """SELECT m.* FROM messages m
+                   JOIN agents a ON a.id = m.agent_id AND a.status = 'active'
+                   WHERE m.status = 'queued' AND m.run_id IS NULL
+                   ORDER BY m.created_at ASC, m.id ASC LIMIT 20"""
             ).fetchall()
             for msg in rows:
                 self.service.dispatch_queued_message(conn, msg)
 
     def _start_eligible(self) -> None:
+        """Start queued runs that are eligible right now.
+
+        Eligibility (active agent, no busy root for the agent, live parent) is filtered
+        in SQL and the queue is consumed page by page, so paused agents or runs blocked
+        by max_parallel never starve later work behind a fixed LIMIT.
+        """
         capacity = int(self.config.max_concurrent_runs)
         if len(self._tasks) >= capacity:
             return
-        queued = self.db.fetchall("SELECT * FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 200")
+        base_sql = """SELECT r.* FROM runs r
+                      JOIN agents a ON a.id = r.agent_id AND a.status = 'active'
+                      WHERE r.status = 'queued'
+                        AND (r.kind = 'delegation' OR NOT EXISTS (
+                            SELECT 1 FROM runs x WHERE x.agent_id = r.agent_id AND x.kind = 'root' AND x.id != r.id
+                              AND x.status IN ('running', 'waiting_approval', 'waiting_children')))
+                        AND (r.kind = 'root' OR EXISTS (
+                            SELECT 1 FROM runs p WHERE p.id = r.parent_run_id
+                              AND p.status NOT IN ('completed', 'partial', 'failed', 'cancelled')))"""
         scheduled_root_agents: set[str] = set()
         scheduled_children: dict[str, int] = {}
-        for r in queued:
-            if len(self._tasks) >= capacity:
-                break
-            rid = r["id"]
-            if rid in self._tasks:
-                continue
-            agent_row = self.db.fetchone("SELECT status FROM agents WHERE id = ?", (r["agent_id"],))
-            if agent_row is None or agent_row["status"] != "active":
-                # A paused agent accepts no new work — queued root and child runs wait.
-                continue
-            if r["kind"] == "root":
-                if r["agent_id"] in scheduled_root_agents:
-                    continue
-                busy = self.db.fetchone(
-                    "SELECT 1 AS x FROM runs WHERE agent_id = ? AND kind = 'root' AND id != ? AND status IN ('running','waiting_approval','waiting_children')",
-                    (r["agent_id"], rid),
-                )
-                if busy:
-                    continue
-                scheduled_root_agents.add(r["agent_id"])
+        cursor_created: str | None = None
+        cursor_id: str | None = None
+        while len(self._tasks) < capacity:
+            if cursor_id is None:
+                rows = self.db.fetchall(base_sql + " ORDER BY r.created_at ASC, r.id ASC LIMIT 200")
             else:
-                parent = self.db.fetchone("SELECT * FROM runs WHERE id = ?", (r["parent_run_id"],))
-                if parent is None or parent["status"] in TERMINAL_STATUSES:
-                    # Parent already gone (e.g. cancelled): cancel the orphan.
-                    self._cancel_orphan(rid)
+                rows = self.db.fetchall(
+                    base_sql
+                    + " AND (r.created_at > ? OR (r.created_at = ? AND r.id > ?)) ORDER BY r.created_at ASC, r.id ASC LIMIT 200",
+                    (cursor_created, cursor_created, cursor_id),
+                )
+            if not rows:
+                break
+            for r in rows:
+                cursor_created, cursor_id = r["created_at"], r["id"]
+                if len(self._tasks) >= capacity:
+                    break
+                rid = r["id"]
+                if rid in self._tasks:
                     continue
-                charter_row = self.db.fetchone("SELECT delegates FROM charters WHERE id = ?", (parent["charter_id"],))
-                max_parallel = int((jload(charter_row["delegates"], {}) if charter_row else {}).get("max_parallel", 2))
-                active_siblings = self.db.fetchone(
-                    "SELECT COUNT(*) AS n FROM runs WHERE parent_run_id = ? AND status = 'running'", (parent["id"],)
-                )["n"]
-                already = scheduled_children.get(parent["id"], 0)
-                if active_siblings + already >= max_parallel:
-                    continue
-                scheduled_children[parent["id"]] = already + 1
-            task = asyncio.create_task(self._execute_wrapper(rid), name=f"run:{rid}")
-            self._tasks[rid] = task
+                if r["kind"] == "root":
+                    if r["agent_id"] in scheduled_root_agents:
+                        continue
+                    scheduled_root_agents.add(r["agent_id"])
+                else:
+                    parent = self.db.fetchone("SELECT * FROM runs WHERE id = ?", (r["parent_run_id"],))
+                    if parent is None or parent["status"] in TERMINAL_STATUSES:
+                        self._cancel_orphan(rid)
+                        continue
+                    charter_row = self.db.fetchone("SELECT delegates FROM charters WHERE id = ?", (parent["charter_id"],))
+                    max_parallel = int((jload(charter_row["delegates"], {}) if charter_row else {}).get("max_parallel", 2))
+                    active_siblings = self.db.fetchone(
+                        "SELECT COUNT(*) AS n FROM runs WHERE parent_run_id = ? AND status = 'running'", (parent["id"],)
+                    )["n"]
+                    already = scheduled_children.get(parent["id"], 0)
+                    if active_siblings + already >= max_parallel:
+                        continue
+                    scheduled_children[parent["id"]] = already + 1
+                task = asyncio.create_task(self._execute_wrapper(rid), name=f"run:{rid}")
+                self._tasks[rid] = task
+            if len(rows) < 200:
+                break
+
+    def _cancel_orphaned_children(self) -> None:
+        rows = self.db.fetchall(
+            """SELECT r.id FROM runs r LEFT JOIN runs p ON p.id = r.parent_run_id
+               WHERE r.status = 'queued' AND r.kind = 'delegation'
+                 AND (p.id IS NULL OR p.status IN ('completed', 'partial', 'failed', 'cancelled'))"""
+        )
+        for row in rows:
+            self._cancel_orphan(row["id"])
 
     def _cancel_orphan(self, run_id: str) -> None:
         with self.db.write() as conn:
@@ -534,7 +568,7 @@ class Runtime:
                     return
                 continue
 
-            stop_after = self._step_tools(run_id, attempt, checkpoint, active_base, elapsed_ms)
+            stop_after = await self._step_tools(run_id, attempt, checkpoint, active_base, elapsed_ms)
             if stop_after:
                 return
 
@@ -740,7 +774,62 @@ class Runtime:
         return False
 
     # ------------------------------------------------------------ tool step
-    def _step_tools(
+    READ_TOOL_NAMES = ("list_files", "read_file", "search_text")
+    READ_TOOL_TIMEOUT_S = 10.0
+
+    async def _precompute_read_tools(self, run_id: str, attempt: int) -> dict[str, dict[str, Any]]:
+        """Run approved / non-sensitive read-only filesystem tools off the event loop.
+
+        Filesystem I/O and user regexes never run inside the SQLite write transaction:
+        results are computed in worker threads (regex has its own per-line timeout) and
+        committed afterwards with the usual attempt/status guards. If the run was
+        cancelled meanwhile, the caller discards these results.
+        """
+        out: dict[str, dict[str, Any]] = {}
+        row = self.db.fetchone("SELECT * FROM runs WHERE id = ?", (run_id,))
+        if row is None:
+            return out
+        run = dict(row)
+        if run["status"] != "running" or int(run["attempt"]) != attempt:
+            return out
+        checkpoint = self._load_checkpoint(run)
+        tools = jload(run.get("tools"), []) or []
+        scope_paths = jload(run.get("scope_paths"), ["."]) or ["."]
+        for item in checkpoint.get("pending") or []:
+            if item.get("result") is not None:
+                continue
+            name = item.get("name")
+            if name not in self.READ_TOOL_NAMES or name not in tools:
+                continue
+            raw_args = item.get("args") or {}
+            try:
+                parsed = validate_tool_args(name, raw_args)
+            except PolicyError:
+                continue  # invalid args are reported in the write phase without executing
+            args_dict = parsed.model_dump(exclude_none=True)
+            if approval_requirement(name, args_dict) is not None:
+                args_hash = sha256_hex(canonical_json(raw_args))
+                ap = self.db.fetchone(
+                    "SELECT * FROM approvals WHERE run_id = ? AND tool_call_id = ? AND args_hash = ? ORDER BY created_at DESC LIMIT 1",
+                    (run_id, item["id"], args_hash),
+                )
+                if ap is None or ap["status"] != "approved":
+                    continue  # approval creation / denial is handled in the write phase
+            try:
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(execute_read_tool, name, parsed, self.config.workspace.as_posix(), scope_paths),
+                    timeout=self.READ_TOOL_TIMEOUT_S,
+                )
+                out[item["id"]] = {"result": result, "parsed": parsed}
+            except TimeoutError:
+                out[item["id"]] = {"timeout": True}
+            except (PolicyError, JailError) as exc:
+                out[item["id"]] = {"policy_error": exc}
+            except Exception as exc:
+                out[item["id"]] = {"error": exc}
+        return out
+
+    async def _step_tools(
         self,
         run_id: str,
         attempt: int,
@@ -748,6 +837,7 @@ class Runtime:
         active_base: int,
         elapsed_ms: Any,
     ) -> bool:
+        pre = await self._precompute_read_tools(run_id, attempt)
         with self.db.write() as wc:
             row = wc.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
             if row is None:
@@ -774,7 +864,7 @@ class Runtime:
                 elif name == "topic_update":
                     self._process_topic_update(wc, ctx, item)
                 else:
-                    state = self._process_regular_tool(wc, ctx, item, fx)
+                    state = self._process_regular_tool(wc, ctx, item, fx, pre)
                     if state == "awaiting_approval":
                         awaiting_approval = True
             self._apply_flag_fx(wc, ctx["run"], fx)
@@ -857,7 +947,7 @@ class Runtime:
             append_event(conn, run["session_id"], "tool.result", {"run_id": run["id"], "tool_call_id": item["id"], "tool": item.get("name"), "ok": False, "error": message[:300], "preview": message[:240], "flags": 0}, run_id=run["id"])
         return "resolved"
 
-    def _process_regular_tool(self, conn: Any, ctx: dict[str, Any], item: dict[str, Any], fx: dict[str, list[Any]]) -> str:
+    def _process_regular_tool(self, conn: Any, ctx: dict[str, Any], item: dict[str, Any], fx: dict[str, list[Any]], pre: dict[str, dict[str, Any]] | None = None) -> str:
         run = ctx["run"]
         session_id = run["session_id"]
         name = item.get("name")
@@ -896,12 +986,24 @@ class Runtime:
                 return self._set_error(conn, ctx, item, f"approval_{ap['status']}", f"Owner did not approve this access ({ap['status']}): {reason_text or 'no reason given'}")
         if name == "write_artifact":
             return self._tool_write_artifact(conn, ctx, item, parsed, fx)
-        try:
-            result = execute_read_tool(name, parsed, self.config.workspace.as_posix(), ctx["scope_paths"])
-        except (PolicyError, JailError) as exc:
-            return self._set_error(conn, ctx, item, "policy_denied", str(exc), policy=True)
-        except Exception as exc:
-            return self._set_error(conn, ctx, item, "tool_error", f"{exc.__class__.__name__}: {exc}")
+        entry = (pre or {}).get(item["id"])
+        if entry is not None:
+            if entry.get("timeout"):
+                return self._set_error(conn, ctx, item, "tool_error", f"{name} timed out after {self.READ_TOOL_TIMEOUT_S:.0f}s while reading the workspace")
+            if "policy_error" in entry:
+                return self._set_error(conn, ctx, item, "policy_denied", str(entry["policy_error"]), policy=True)
+            if "error" in entry:
+                exc = entry["error"]
+                return self._set_error(conn, ctx, item, "tool_error", f"{exc.__class__.__name__}: {exc}")
+            result = entry["result"]
+        else:
+            # Fallback for items that skipped pre-computation (e.g. state changed between phases).
+            try:
+                result = execute_read_tool(name, parsed, self.config.workspace.as_posix(), ctx["scope_paths"])
+            except (PolicyError, JailError) as exc:
+                return self._set_error(conn, ctx, item, "policy_denied", str(exc), policy=True)
+            except Exception as exc:
+                return self._set_error(conn, ctx, item, "tool_error", f"{exc.__class__.__name__}: {exc}")
         for ev in result.evidence:
             evidence_add(conn, run["id"], session_id, ev)
         wrapped, _nonce, flags = wrap_untrusted(f"tool:{name}", result.content)
@@ -966,9 +1068,22 @@ class Runtime:
         except PolicyError as exc:
             return self._set_error(conn, ctx, item, "invalid_arguments", str(exc))
         assert isinstance(parsed, SendMessageArgs)
-        allow = (ctx["charter"].get("messaging") or {}).get("allow") or []
+        messaging = ctx["charter"].get("messaging") or {}
+        allow = messaging.get("allow") or []
         if "send_message" not in ctx["run_tools"] or parsed.to not in allow:
             return self._set_error(conn, ctx, item, "policy_denied", f"recipient {parsed.to!r} is not in this agent's messaging allowlist", policy=True)
+        if parsed.to == ctx["agent"]["name"]:
+            return self._set_error(conn, ctx, item, "policy_denied", "an agent cannot message itself", policy=True)
+        session = ctx["session"]
+        hop = int(session.get("chain_hop") or 0) + 1
+        max_hops = min(int(messaging.get("max_hops", 2)), 5)
+        if hop > max_hops:
+            return self._set_error(conn, ctx, item, "policy_denied", f"message chain hop limit reached (max_hops={max_hops}); finish and summarize instead of forwarding further", policy=True)
+        chain_id = session.get("chain_id") or session["id"]
+        max_chain_messages = min(int(messaging.get("max_chain_messages", 4)), 20)
+        used = conn.execute("SELECT COUNT(*) AS n FROM messages WHERE chain_id = ?", (chain_id,)).fetchone()["n"]
+        if used + 1 > max_chain_messages:
+            return self._set_error(conn, ctx, item, "policy_denied", f"message chain limit reached ({max_chain_messages} agent messages); finish and summarize instead of forwarding further", policy=True)
         target = conn.execute("SELECT * FROM agents WHERE name = ?", (parsed.to,)).fetchone()
         if target is None:
             return self._set_error(conn, ctx, item, "policy_denied", f"recipient agent {parsed.to!r} does not exist", policy=True)
@@ -980,9 +1095,12 @@ class Runtime:
             subject=parsed.subject or f"Message from {ctx['agent']['name']}",
             body=parsed.body,
             status="queued",
+            source_run_id=run["id"],
+            chain_id=chain_id,
+            chain_hop=hop,
         )
-        append_event(conn, run["session_id"], "message.sent", {"run_id": run["id"], "message_id": msg_id, "to": parsed.to, "subject": parsed.subject or "", "preview": truncate(parsed.body, 200)}, run_id=run["id"])
-        append_audit(conn, f"agent:{ctx['agent']['name']}", "message.created", "message", msg_id, {"to": parsed.to, "from_agent": ctx["agent"]["name"]}, session_id=run["session_id"])
+        append_event(conn, run["session_id"], "message.sent", {"run_id": run["id"], "message_id": msg_id, "to": parsed.to, "subject": parsed.subject or "", "preview": truncate(parsed.body, 200), "chain_hop": hop}, run_id=run["id"])
+        append_audit(conn, f"agent:{ctx['agent']['name']}", "message.created", "message", msg_id, {"to": parsed.to, "from_agent": ctx["agent"]["name"], "chain_id": chain_id, "chain_hop": hop}, session_id=run["session_id"])
         item["result"] = {"ok": True, "is_error": False, "content": jdump({"message_id": msg_id, "to": parsed.to, "status": "queued"}), "flags": []}
         return "resolved"
 

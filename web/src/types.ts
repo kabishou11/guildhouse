@@ -19,6 +19,9 @@ export interface DelegatePolicy {
 
 export interface MessagingPolicy {
   allow: string[]
+  max_hops: number
+  max_chain_messages: number
+  inbound_budget_usd: number
 }
 
 export interface BudgetPolicy {

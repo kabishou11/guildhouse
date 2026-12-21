@@ -185,11 +185,17 @@ def ensure_token(data_dir: Path) -> str:
         return token
     except FileExistsError:
         pass
-    existing = token_path.read_text(encoding="utf-8").strip() if token_path.exists() else ""
-    if existing:
-        return existing
-    atomic_write_private(token_path, token + "\n")
-    return token
+    import time as _time
+
+    for _ in range(25):
+        existing = token_path.read_text(encoding="utf-8").strip() if token_path.exists() else ""
+        if existing:
+            return existing
+        # Another process may have created the file and not finished writing yet.
+        _time.sleep(0.02)
+    raise RuntimeError(
+        f"token file {token_path} exists but is empty; remove it or set GUILDHOUSE_TOKEN explicitly"
+    )
 
 
 def ensure_initialized(data_dir: Path | str) -> Config:

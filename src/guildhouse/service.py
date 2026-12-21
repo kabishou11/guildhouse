@@ -188,6 +188,8 @@ class Service:
         data = spec.model_dump()
         if agent_name in data["delegates"]["roles"]:
             raise BadRequest("an agent cannot delegate to itself")
+        if agent_name in data["messaging"]["allow"]:
+            raise BadRequest("an agent cannot message itself")
         err = self.router.validate_model(data["model"])
         if err:
             raise BadRequest(err)
@@ -351,13 +353,16 @@ class Service:
         body: str,
         reply_to: str | None = None,
         status: str = "queued",
+        source_run_id: str | None = None,
+        chain_id: str | None = None,
+        chain_hop: int = 0,
     ) -> str:
         msg_id = make_id("msg")
         now = now_iso()
         conn.execute(
-            """INSERT INTO messages (id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (msg_id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, now),
+            """INSERT INTO messages (id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, created_at, source_run_id, chain_id, chain_hop)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (msg_id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, now, source_run_id, chain_id, int(chain_hop)),
         )
         fts_add(conn, "message", msg_id, agent_id, None, subject or "Message", body)
         return msg_id
@@ -381,16 +386,25 @@ class Service:
             if cap_usd > cap + 1e-9:
                 raise BadRequest(f"budget_usd {cap_usd} exceeds the charter cap {cap}")
             cap = cap_usd
+        keys = msg.keys()
+        hop = int(msg["chain_hop"] or 0) if "chain_hop" in keys else 0
+        incoming_chain = msg["chain_id"] if "chain_id" in keys else None
+        if msg["sender_kind"] == "agent" and hop > 0:
+            # Message-triggered sessions never get the full charter cap; the recipient's
+            # messaging policy bounds inbound spend and chain limits bound the chain length.
+            inbound_cap = float((charter.get("messaging") or {}).get("inbound_budget_usd", 0.25))
+            cap = min(cap, inbound_cap)
         now = now_iso()
         session_id = make_id("ses")
         run_id = make_id("run")
+        chain_id = incoming_chain or session_id
         max_depth = 0
         if "delegate" in charter["tools"] and charter["delegates"].get("roles"):
             max_depth = min(int(charter["delegates"].get("max_depth", 1)), 2)
         conn.execute(
-            """INSERT INTO sessions (id, title, root_agent_id, budget_cap_usd, max_depth, status, next_seq, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?)""",
-            (session_id, truncate(msg["body"], 80), agent["id"], cap, max_depth, now, now),
+            """INSERT INTO sessions (id, title, root_agent_id, budget_cap_usd, max_depth, status, next_seq, chain_id, chain_hop, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?, ?, ?)""",
+            (session_id, truncate(msg["body"], 80), agent["id"], cap, max_depth, chain_id, hop, now, now),
         )
         conn.execute(
             "INSERT INTO budget_trees (session_id, cap_usd, spent_usd, reserved_usd, stop_flag, warn_sent, updated_at) VALUES (?, ?, 0, 0, 0, 0, ?)",

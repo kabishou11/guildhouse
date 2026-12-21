@@ -4,6 +4,15 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Fixed — second code-review pass (security & concurrency, R-21..R-25)
+
+- Agent message chains are bounded: self-messaging rejected; `source_run_id/chain_id/chain_hop` tracked; `messaging.max_hops` (2), `max_chain_messages` (4) and `inbound_budget_usd` ($0.25) enforced; schema v3 migration.
+- Read-only tools no longer run inside the SQLite write transaction: pre-computed in worker threads (10 s timeout) before the write phase; regex search uses `regex` with 50 ms per-line timeout plus 2 s / 32 MB scan budgets.
+- Scheduler fairness: paused recipients/agents and busy roots are filtered in SQL with keyset pagination, so parked work can no longer starve later runs/messages; orphaned children cancelled explicitly.
+- Sensitive-path predicate checks every path component (files named `secrets` / `.secrets` / `credentials`, files inside `.env/`).
+- Token first-start race hardened: wait briefly for a concurrent writer, never overwrite an existing token, fail cleanly if stuck empty.
+- 10 new regression tests (`tests/test_security_round2.py`, 61 total); CHANGELOG/tests counts updated.
+
 ### Changed — license
 
 - Repository relicensed from Apache-2.0 to **MITNC-1.0 (MIT + NO CLAUDE)** ([LICENSE](LICENSE), SPDX

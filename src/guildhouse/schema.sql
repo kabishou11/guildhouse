@@ -44,12 +44,16 @@ CREATE TABLE IF NOT EXISTS messages (
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'answered', 'failed', 'cancelled')),
   run_id TEXT,
   topic_id TEXT,
+  source_run_id TEXT,
+  chain_id TEXT,
+  chain_hop INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   delivered_at TEXT,
   answered_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_id, status, created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_queued ON messages(status, run_id);
+CREATE INDEX IF NOT EXISTS idx_messages_chain ON messages(chain_id);
 
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -60,6 +64,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   max_depth INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'failed', 'cancelled')),
   next_seq INTEGER NOT NULL DEFAULT 1,
+  chain_id TEXT,
+  chain_hop INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

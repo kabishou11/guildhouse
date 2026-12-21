@@ -42,7 +42,7 @@ def test_migration_v1_to_v2_and_fresh_schema(tmp_path):
 
     db = Database(path)
     version = db.read().execute("PRAGMA user_version").fetchone()[0]
-    assert version == SCHEMA_VERSION == 2
+    assert version == SCHEMA_VERSION == 3
     cols = {r["name"] for r in db.read().execute("PRAGMA table_info(messages)").fetchall()}
     assert "topic_id" in cols
     tables = {r["name"] for r in db.read().execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -51,7 +51,9 @@ def test_migration_v1_to_v2_and_fresh_schema(tmp_path):
     # Reopening is a no-op.
     db.close()
     db2 = Database(path)
-    assert db2.read().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db2.read().execute("PRAGMA user_version").fetchone()[0] == 3
+    msg_cols = {r["name"] for r in db2.read().execute("PRAGMA table_info(messages)").fetchall()}
+    assert {"topic_id", "chain_id", "chain_hop", "source_run_id"} <= msg_cols
     db2.close()
 
 

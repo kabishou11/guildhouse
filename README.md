@@ -133,7 +133,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (51 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. A v0.1.0 review pass (two independent reviewers) found and fixed 19 issues — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (61 tests) adds unit, adapter, fault-injection, live-server SSE, CLI and MCP coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 

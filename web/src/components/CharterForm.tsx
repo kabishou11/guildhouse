@@ -13,6 +13,9 @@ export interface CharterFields {
   baseTools: string[]
   roles: string[]
   allow: string[]
+  max_hops: number
+  max_chain_messages: number
+  inbound_budget_usd: number
   max_parallel: number
   max_depth: number
   max_dispatches: number
@@ -47,6 +50,9 @@ export const emptyFields: CharterFields = {
   baseTools: ['list_files', 'read_file', 'search_text'],
   roles: [],
   allow: [],
+  max_hops: 2,
+  max_chain_messages: 4,
+  inbound_budget_usd: 0.25,
   max_parallel: 2,
   max_depth: 1,
   max_dispatches: 4,
@@ -66,6 +72,9 @@ export function fieldsFromCharter(c: Charter): CharterFields {
     baseTools: c.tools.filter((t) => BASE_TOOL_OPTIONS.some((b) => b.name === t)),
     roles: [...(c.delegates?.roles || [])],
     allow: [...(c.messaging?.allow || [])],
+    max_hops: c.messaging?.max_hops ?? 2,
+    max_chain_messages: c.messaging?.max_chain_messages ?? 4,
+    inbound_budget_usd: c.messaging?.inbound_budget_usd ?? 0.25,
     max_parallel: c.delegates?.max_parallel ?? 2,
     max_depth: c.delegates?.max_depth ?? 1,
     max_dispatches: c.delegates?.max_dispatches ?? 4,
@@ -93,7 +102,12 @@ export function charterFromFields(f: CharterFields): Record<string, unknown> {
       max_depth: Number(f.max_depth) || 0,
       max_dispatches: Number(f.max_dispatches) || 4,
     },
-    messaging: { allow: f.allow },
+    messaging: {
+      allow: f.allow,
+      max_hops: Number(f.max_hops) || 0,
+      max_chain_messages: Number(f.max_chain_messages) || 4,
+      inbound_budget_usd: Number(f.inbound_budget_usd) || 0.25,
+    },
     budget: {
       max_turns: Number(f.max_turns) || 12,
       max_cost_usd: Number(f.max_cost_usd) || 2,
@@ -310,6 +324,22 @@ export default function CharterForm({
             </div>
           )}
         </div>
+        {fields.allow.length > 0 && (
+          <div className="mt-3 grid grid-cols-3 gap-3">
+            <div>
+              <label className="field-label" htmlFor="cf-hops">Max chain hops</label>
+              <input id="cf-hops" type="number" min={0} max={5} className="input" value={fields.max_hops} onChange={(e) => set('max_hops', Number(e.target.value))} />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="cf-chainmsgs">Max chain messages</label>
+              <input id="cf-chainmsgs" type="number" min={1} max={20} className="input" value={fields.max_chain_messages} onChange={(e) => set('max_chain_messages', Number(e.target.value))} />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="cf-inbudget">Inbound cap (USD)</label>
+              <input id="cf-inbudget" type="number" min={0.01} max={50} step="any" className="input" value={fields.inbound_budget_usd} onChange={(e) => set('inbound_budget_usd', Number(e.target.value))} />
+            </div>
+          </div>
+        )}
         {fields.roles.length > 0 && (
           <div className="mt-3 grid grid-cols-3 gap-3">
             <div>
