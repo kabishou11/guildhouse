@@ -2,6 +2,16 @@
 
 All notable changes to Guildhouse are documented here. The format follows Keep a Changelog and SemVer.
 
+## [Unreleased]
+
+### Added — gateway ingress: harness-independent persistent subagents as a model endpoint
+
+- `POST /v1/messages` — Anthropic Messages-compatible ingress: `model="agent:<name>"` turns a request into a durable gateway-origin message + governed root run (same charter, budgets, approvals, audit and crash semantics as `assign`), returning the run's final summary as an assistant message (non-streaming) or an Anthropic SSE event sequence (`stream: true`).
+- `GET /v1/models` lists every agent as `agent:<name>`; `GET /v1/gateway/runs/{run_id}` returns structured status, summary, pending approvals, artifacts and session usage for polling after an approval-gated `409 guildhouse_waiting_approval` or a `504 guildhouse_timeout`.
+- Owner-token auth via `Authorization: Bearer` or `x-api-key` (shared failed-attempt limiter); caller `system` prompts and `tools` are ignored by design (charter is the system prompt; only governed read-only tools exist).
+- `metadata.thread_id` / `X-Guildhouse-Thread` recorded as message `origin_ref` (correlation, not cross-call memory); `metadata.guildhouse.{caller, budget_usd, wait_seconds}` tune label, per-run cap and wait budget (`GUILDHOUSE_GATEWAY_WAIT_S`, default 120 s, 0–600).
+- New `gateway.py`, docs/gateway.md, 4 tests (79 total).
+
 ## [0.2.0] — 2026-12-21
 
 Second public release. CodexLoom-parity organisation layer — teams, topics, schedules, triggers and external

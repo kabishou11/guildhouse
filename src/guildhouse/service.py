@@ -357,13 +357,16 @@ class Service:
         source_run_id: str | None = None,
         chain_id: str | None = None,
         chain_hop: int = 0,
+        origin: str = "owner",
+        origin_ref: str | None = None,
     ) -> str:
         msg_id = make_id("msg")
         now = now_iso()
         conn.execute(
-            """INSERT INTO messages (id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, created_at, source_run_id, chain_id, chain_hop)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (msg_id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, now, source_run_id, chain_id, int(chain_hop)),
+            """INSERT INTO messages (id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, created_at,
+                                     source_run_id, chain_id, chain_hop, origin, origin_ref)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (msg_id, agent_id, sender_kind, sender_agent_id, reply_to, subject, body, status, now, source_run_id, chain_id, int(chain_hop), origin, origin_ref),
         )
         fts_add(conn, "message", msg_id, agent_id, None, subject or "Message", body)
         return msg_id
@@ -461,7 +464,15 @@ class Service:
                 append_event(conn, session_id, "run.flag", {"run_id": run_id, "source": "channel", "flags": channel_flags[:20]}, run_id=run_id)
         return {"session_id": session_id, "run_id": run_id, "message_id": msg["id"]}
 
-    def assign(self, agent_ref: str, goal: str, budget_usd: float | None = None, subject: str = "Assignment") -> dict[str, Any]:
+    def assign(
+        self,
+        agent_ref: str,
+        goal: str,
+        budget_usd: float | None = None,
+        subject: str = "Assignment",
+        origin: str = "owner",
+        origin_ref: str | None = None,
+    ) -> dict[str, Any]:
         goal = (goal or "").strip()
         if len(goal) < 8:
             raise BadRequest("goal must contain at least 8 characters")
@@ -485,8 +496,20 @@ class Service:
                     raise BadRequest("budget_usd must be a number") from exc
                 if not math.isfinite(budget_usd) or budget_usd <= 0 or budget_usd > cap + 1e-9:
                     raise BadRequest(f"budget_usd must be a finite number between 0 and the charter cap {cap}")
-            msg_id = self._insert_message(conn, agent_id=agent["id"], sender_kind="human", sender_agent_id=None, subject=subject[:200], body=goal)
-            append_audit(conn, "owner", "message.created", "message", msg_id, {"to": agent["name"], "subject": subject[:200]}, session_id=None)
+            msg_id = self._insert_message(
+                conn,
+                agent_id=agent["id"],
+                sender_kind="human",
+                sender_agent_id=None,
+                subject=subject[:200],
+                body=goal,
+                origin=origin,
+                origin_ref=origin_ref,
+            )
+            audit_data: dict[str, Any] = {"to": agent["name"], "subject": subject[:200]}
+            if origin != "owner":
+                audit_data.update({"origin": origin, "origin_ref": origin_ref})
+            append_audit(conn, "owner", "message.created", "message", msg_id, audit_data, session_id=None)
             msg = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
             out = self._create_root_run_for_message(conn, msg, cap_usd=budget_usd)
             return out

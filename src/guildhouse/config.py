@@ -74,6 +74,7 @@ class Config:
     max_concurrent_runs: int = 4
     drain_s: float = 0.0
     outbox_retry_base_s: float = 5.0
+    gateway_wait_s: float = 120.0
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     pricing: dict[str, ModelPricing] = field(default_factory=dict)
     config_path: Path | None = None
@@ -247,6 +248,12 @@ def load_config(data_dir: Path | str, env: dict[str, str] | None = None) -> Conf
             cfg.drain_s = max(0.0, float(drain_raw))
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_DRAIN_SECONDS must be a number") from exc
+    gateway_wait_raw = env.get("GUILDHOUSE_GATEWAY_WAIT_S")
+    if gateway_wait_raw is not None:
+        try:
+            cfg.gateway_wait_s = min(600.0, max(0.0, float(gateway_wait_raw)))
+        except ValueError as exc:
+            raise ConfigError("GUILDHOUSE_GATEWAY_WAIT_S must be a number") from exc
 
     workspace_override = env.get("GUILDHOUSE_WORKSPACE")
     if workspace_override:

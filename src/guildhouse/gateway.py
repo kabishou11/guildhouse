@@ -1,0 +1,506 @@
+"""Gateway ingress: harness-independent persistent subagents as a model endpoint.
+
+Any harness or SDK that speaks the Anthropic Messages API can call a chartered
+Guildhouse agent as if it were a model: ``model="agent:<name>"``. The request becomes a
+durable message and root run through the normal service/runtime path (charter, budget,
+approvals, audit), and the run's final summary is returned in the Messages response shape.
+
+Caller-supplied ``system`` and ``tools`` are intentionally not forwarded: the charter is
+the system prompt, and only the agent's own governed tools exist. The caller is
+authenticated with the owner token (``Authorization: Bearer`` or ``x-api-key``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import re
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from .service import BadRequest, Conflict, NotFound, ServiceError
+from .util import make_id, truncate
+
+if TYPE_CHECKING:
+    from .state import AppState
+
+MAX_GATEWAY_BODY = 256 * 1024
+MAX_GOAL_CHARS = 8000
+MAX_WAIT_S = 600.0
+PING_INTERVAL_S = 10.0
+POLL_INTERVAL_S = 0.15
+TERMINAL_STATUSES = ("completed", "partial", "failed", "cancelled")
+
+
+class GatewayError(Exception):
+    """An error rendered in the Anthropic Messages error envelope."""
+
+    def __init__(
+        self,
+        status_code: int,
+        error_type: str,
+        message: str,
+        *,
+        extra: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_type = error_type
+        self.message = message
+        self.extra = extra or {}
+        self.headers = headers or {}
+
+    def payload(self) -> dict[str, Any]:
+        return {"type": "error", "error": {"type": self.error_type, "message": self.message, **self.extra}}
+
+
+def _invalid(message: str) -> GatewayError:
+    return GatewayError(400, "invalid_request_error", message)
+
+
+def _number(value: Any, name: str, *, minimum: float, maximum: float | None = None) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _invalid(f"{name} must be a number")
+    number = float(value)
+    if not math.isfinite(number) or number < minimum or (maximum is not None and number > maximum):
+        bound = f"between {minimum} and {maximum}" if maximum is not None else f"at least {minimum}"
+        raise _invalid(f"{name} must be a finite number {bound}")
+    return number
+
+
+def _block_text(block: Any, where: str) -> str:
+    if isinstance(block, str):
+        return block
+    if not isinstance(block, dict):
+        raise _invalid(f"{where} must be an object")
+    btype = block.get("type")
+    if btype == "text":
+        text = block.get("text")
+        if not isinstance(text, str):
+            raise _invalid(f"{where}.text must be a string")
+        return text
+    if btype == "thinking":
+        # Caller-side reasoning blocks carry no information the subagent needs.
+        return ""
+    if btype == "tool_use":
+        name = str(block.get("name") or "tool")[:80]
+        try:
+            raw = json.dumps(block.get("input"), ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError):
+            raw = str(block.get("input"))
+        return f"[tool_use {name}] {raw[:800]}"
+    if btype == "tool_result":
+        content = block.get("content")
+        if isinstance(content, str):
+            inner = content
+        elif isinstance(content, list):
+            inner = " ".join(
+                _block_text(item, f"{where}.content") for item in content if isinstance(item, dict) and item.get("type") == "text"
+            )
+        else:
+            inner = ""
+        return f"[tool_result] {inner[:1200]}"
+    raise _invalid(f"{where}: unsupported content block type {btype!r} (text, tool_use and tool_result are accepted)")
+
+
+def _content_text(content: Any, where: str) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        raise _invalid(f"{where}.content must be a string or a list of content blocks")
+    return "\n".join(part for part in (_block_text(block, f"{where}.content[{i}]") for i, block in enumerate(content)) if part)
+
+
+def flatten_messages(messages: Any) -> str:
+    """Turn Anthropic Messages turns into one bounded brief for the subagent."""
+    if not isinstance(messages, list) or not messages:
+        raise _invalid("messages must be a non-empty list")
+    if len(messages) > 80:
+        raise _invalid("messages must contain at most 80 items")
+    parts: list[tuple[str, str]] = []
+    for i, message in enumerate(messages):
+        where = f"messages[{i}]"
+        if not isinstance(message, dict):
+            raise _invalid(f"{where} must be an object")
+        role = message.get("role")
+        if role not in ("user", "assistant"):
+            raise _invalid(f"{where}.role must be 'user' or 'assistant'")
+        text = _content_text(message.get("content"), where).strip()
+        if text:
+            parts.append((role, text))
+    if not parts:
+        raise _invalid("messages contain no text")
+    if len(parts) == 1 and parts[0][0] == "user":
+        return parts[0][1]
+    return "\n\n".join(f"{role}: {text}" for role, text in parts)
+
+
+@dataclass
+class GatewayRequest:
+    model: str
+    agent_ref: str
+    goal: str
+    thread_id: str | None
+    caller: str
+    budget_usd: float | None
+    wait_s: float | None
+    stream: bool
+
+
+def _clean_label(value: Any, name: str, *, limit: int) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _invalid(f"{name} must be a string")
+    cleaned = re.sub(r"[^\w .:/@+-]", "", value).strip()[:limit]
+    return cleaned or None
+
+
+def parse_request(payload: Any, *, thread_header: str | None = None, caller_header: str | None = None) -> GatewayRequest:
+    if not isinstance(payload, dict):
+        raise _invalid("request body must be a JSON object")
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise _invalid("model is required, e.g. 'agent:scout' (see GET /v1/models)")
+    model = model.strip()
+    if not model.startswith("agent:"):
+        raise _invalid("model must be 'agent:<name>' (see GET /v1/models)")
+    agent_ref = model[len("agent:"):].strip()
+    if not agent_ref or len(agent_ref) > 64:
+        raise _invalid("model must be 'agent:<name>' (see GET /v1/models)")
+    stream = payload.get("stream", False)
+    if not isinstance(stream, bool):
+        raise _invalid("stream must be a boolean")
+    goal = flatten_messages(payload.get("messages"))
+    if len(goal) < 8:
+        raise _invalid("message must contain at least 8 characters of text")
+    if len(goal) > MAX_GOAL_CHARS:
+        raise _invalid(
+            f"message text is {len(goal)} characters; the subagent brief limit is {MAX_GOAL_CHARS} — trim or summarise the conversation"
+        )
+
+    metadata = payload.get("metadata")
+    if metadata is None:
+        metadata = {}
+    if not isinstance(metadata, dict):
+        raise _invalid("metadata must be an object")
+    gh_meta = metadata.get("guildhouse")
+    if gh_meta is None:
+        gh_meta = {}
+    if not isinstance(gh_meta, dict):
+        raise _invalid("metadata.guildhouse must be an object")
+
+    thread_raw = gh_meta.get("thread_id") if gh_meta.get("thread_id") is not None else metadata.get("thread_id")
+    if thread_raw is None and thread_header:
+        thread_raw = thread_header.strip() or None
+    thread_id: str | None = None
+    if thread_raw is not None:
+        if not isinstance(thread_raw, str):
+            raise _invalid("thread_id must be a string")
+        thread_id = thread_raw.strip()
+        if len(thread_id) > 120:
+            raise _invalid("thread_id must be at most 120 characters")
+        thread_id = thread_id or None
+
+    caller_raw = gh_meta.get("caller") if gh_meta.get("caller") is not None else metadata.get("caller")
+    if caller_raw is None and caller_header:
+        caller_raw = caller_header.strip() or None
+    caller = _clean_label(caller_raw, "caller", limit=60) or "harness"
+
+    budget_usd: float | None = None
+    if gh_meta.get("budget_usd") is not None:
+        budget_usd = _number(gh_meta["budget_usd"], "metadata.guildhouse.budget_usd", minimum=0.0)
+        if budget_usd <= 0:
+            raise _invalid("metadata.guildhouse.budget_usd must be greater than 0")
+    wait_s: float | None = None
+    if gh_meta.get("wait_seconds") is not None:
+        wait_s = _number(gh_meta["wait_seconds"], "metadata.guildhouse.wait_seconds", minimum=0.0, maximum=MAX_WAIT_S)
+
+    return GatewayRequest(
+        model=model,
+        agent_ref=agent_ref,
+        goal=goal,
+        caller=caller,
+        thread_id=thread_id,
+        budget_usd=budget_usd,
+        wait_s=wait_s,
+        stream=stream,
+    )
+
+
+def map_service_error(exc: ServiceError) -> GatewayError:
+    if isinstance(exc, NotFound):
+        return GatewayError(404, "not_found_error", str(exc))
+    if isinstance(exc, Conflict):
+        return GatewayError(409, "invalid_request_error", str(exc))
+    if isinstance(exc, BadRequest):
+        return GatewayError(400, "invalid_request_error", str(exc))
+    return GatewayError(400, "invalid_request_error", str(exc))
+
+
+def submit(state: AppState, req: GatewayRequest) -> dict[str, Any]:
+    """Create the durable message + root run for a gateway request."""
+    try:
+        out = state.service.assign(
+            req.agent_ref,
+            req.goal,
+            budget_usd=req.budget_usd,
+            subject=f"Gateway · {req.caller}"[:200],
+            origin="gateway",
+            origin_ref=req.thread_id or req.caller,
+        )
+    except ServiceError as exc:
+        raise map_service_error(exc) from exc
+    state.runtime.wake()
+    return out
+
+
+def wait_seconds(state: AppState, req: GatewayRequest) -> float:
+    base = req.wait_s if req.wait_s is not None else float(getattr(state.config, "gateway_wait_s", 120.0))
+    return max(0.0, min(float(base), MAX_WAIT_S))
+
+
+def snapshot(state: AppState, run_id: str) -> dict[str, Any]:
+    conn = state.db.read()
+    row = conn.execute(
+        """SELECT r.id, r.session_id, r.status, r.summary, r.error, r.termination_reason, r.message_id, r.cost_usd,
+                  a.name AS agent_name
+           FROM runs r JOIN agents a ON a.id = r.agent_id WHERE r.id = ?""",
+        (run_id,),
+    ).fetchone()
+    if row is None:
+        raise GatewayError(404, "not_found_error", f"run {run_id!r} not found")
+    approvals = conn.execute(
+        "SELECT id, tool_name, request FROM approvals WHERE session_id = ? AND status = 'pending' ORDER BY created_at ASC",
+        (row["session_id"],),
+    ).fetchall()
+    pending: list[dict[str, Any]] = []
+    for approval in approvals:
+        try:
+            request = json.loads(approval["request"] or "{}")
+        except (TypeError, ValueError):
+            request = {}
+        pending.append(
+            {
+                "id": approval["id"],
+                "tool": approval["tool_name"],
+                "summary": str(request.get("summary") or "")[:240],
+            }
+        )
+    usage = conn.execute(
+        """SELECT COALESCE(SUM(prompt_tokens), 0) AS input_tokens,
+                  COALESCE(SUM(completion_tokens), 0) AS output_tokens,
+                  COALESCE(SUM(cache_read_tokens), 0) AS cache_read_input_tokens
+           FROM usage_ledger WHERE session_id = ?""",
+        (row["session_id"],),
+    ).fetchone()
+    artifacts = conn.execute(
+        "SELECT id, name, mime, size_bytes FROM artifacts WHERE session_id = ? ORDER BY created_at ASC",
+        (row["session_id"],),
+    ).fetchall()
+    return {
+        "object": "guildhouse.gateway_run",
+        "run_id": row["id"],
+        "session_id": row["session_id"],
+        "agent": row["agent_name"],
+        "status": row["status"],
+        "summary": row["summary"],
+        "error": row["error"],
+        "termination_reason": row["termination_reason"],
+        "message_id": row["message_id"],
+        "cost_usd": round(float(row["cost_usd"] or 0.0), 6),
+        "pending_approvals": pending,
+        "artifacts": [dict(a) for a in artifacts],
+        "usage": {
+            "input_tokens": int(usage["input_tokens"] or 0),
+            "output_tokens": int(usage["output_tokens"] or 0),
+            "cache_read_input_tokens": int(usage["cache_read_input_tokens"] or 0),
+        },
+    }
+
+
+def _status_headers(snap: dict[str, Any]) -> dict[str, str]:
+    return {
+        "X-Guildhouse-Run-Id": snap["run_id"],
+        "X-Guildhouse-Session-Id": snap["session_id"],
+        "X-Guildhouse-Status": snap["status"],
+    }
+
+
+def terminal_error(snap: dict[str, Any]) -> GatewayError | None:
+    status = snap["status"]
+    headers = _status_headers(snap)
+    extra = {"run_id": snap["run_id"], "session_id": snap["session_id"]}
+    if status == "completed":
+        return None
+    if status == "partial" and snap.get("summary"):
+        return None
+    if status == "failed":
+        detail = truncate(snap.get("error") or snap.get("termination_reason") or "run failed", 400)
+        return GatewayError(502, "api_error", f"Guildhouse run {snap['run_id']} failed: {detail}", extra=extra, headers=headers)
+    if status == "cancelled":
+        return GatewayError(409, "guildhouse_cancelled", f"Guildhouse run {snap['run_id']} was cancelled", extra=extra, headers=headers)
+    return GatewayError(
+        502, "api_error", f"Guildhouse run {snap['run_id']} ended {status} without a summary", extra=extra, headers=headers
+    )
+
+
+def pending_error(snap: dict[str, Any]) -> GatewayError:
+    approvals = snap.get("pending_approvals") or []
+    first = approvals[0]["summary"] if approvals else ""
+    message = (
+        f"Guildhouse run {snap['run_id']} is waiting for human approval"
+        + (f" ({first})" if first else "")
+        + f". Approve it in the Guildhouse WebUI or CLI, then collect the result from GET /v1/gateway/runs/{snap['run_id']}."
+    )
+    return GatewayError(
+        409,
+        "guildhouse_waiting_approval",
+        message,
+        extra={
+            "run_id": snap["run_id"],
+            "session_id": snap["session_id"],
+            "pending_approvals": approvals,
+        },
+        headers=_status_headers(snap),
+    )
+
+
+def timeout_error(snap: dict[str, Any]) -> GatewayError:
+    if snap["status"] == "waiting_approval":
+        return pending_error(snap)
+    message = (
+        f"Timed out waiting for Guildhouse run {snap['run_id']} (status {snap['status']}). "
+        f"It continues in the background; collect the result from GET /v1/gateway/runs/{snap['run_id']}."
+    )
+    return GatewayError(
+        504,
+        "guildhouse_timeout",
+        message,
+        extra={"run_id": snap["run_id"], "session_id": snap["session_id"]},
+        headers=_status_headers(snap),
+    )
+
+
+async def wait_for_run(state: AppState, out: dict[str, Any], wait_s: float) -> tuple[dict[str, Any], GatewayError | None]:
+    """Wait until the root run is terminal or the wait budget is spent."""
+    run_id = out["run_id"]
+    deadline = time.monotonic() + max(0.0, wait_s)
+    while True:
+        snap = await asyncio.to_thread(snapshot, state, run_id)
+        if snap["status"] in TERMINAL_STATUSES:
+            return snap, terminal_error(snap)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return snap, timeout_error(snap)
+        await asyncio.sleep(min(POLL_INTERVAL_S, remaining))
+
+
+def message_response(snap: dict[str, Any], req: GatewayRequest) -> dict[str, Any]:
+    usage = snap.get("usage") or {}
+    response_usage: dict[str, int] = {
+        "input_tokens": int(usage.get("input_tokens", 0)),
+        "output_tokens": int(usage.get("output_tokens", 0)),
+    }
+    if usage.get("cache_read_input_tokens"):
+        response_usage["cache_read_input_tokens"] = int(usage["cache_read_input_tokens"])
+    return {
+        "id": snap.get("message_id") or make_id("msg"),
+        "type": "message",
+        "role": "assistant",
+        "model": req.model,
+        "content": [{"type": "text", "text": snap.get("summary") or ""}],
+        "stop_reason": "end_turn" if snap["status"] == "completed" else "max_tokens",
+        "stop_sequence": None,
+        "usage": response_usage,
+    }
+
+
+def sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
+    msg = message_response(snap, req)
+    text = msg["content"][0]["text"]
+    start_message = {
+        **msg,
+        "content": [],
+        "stop_reason": None,
+        "usage": {"input_tokens": msg["usage"]["input_tokens"], "output_tokens": 0},
+    }
+    events = [
+        sse("message_start", {"type": "message_start", "message": start_message}),
+        sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+    ]
+    for i in range(0, len(text), 600):
+        events.append(
+            sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[i : i + 600]}})
+        )
+    events.extend(
+        [
+            sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            sse(
+                "message_delta",
+                {
+                    "type": "message_delta",
+                    "delta": {"stop_reason": msg["stop_reason"], "stop_sequence": None},
+                    "usage": {"output_tokens": msg["usage"]["output_tokens"]},
+                },
+            ),
+            sse("message_stop", {"type": "message_stop"}),
+        ]
+    )
+    return events
+
+
+async def stream_events(state: AppState, out: dict[str, Any], req: GatewayRequest, wait_s: float):
+    """Anthropic SSE stream: pings while the run works, then message events or one error event."""
+    run_id = out["run_id"]
+    deadline = time.monotonic() + max(0.0, wait_s)
+    last_ping = time.monotonic()
+    while True:
+        snap = await asyncio.to_thread(snapshot, state, run_id)
+        if snap["status"] in TERMINAL_STATUSES:
+            err = terminal_error(snap)
+            if err is not None:
+                yield sse("error", err.payload())
+            else:
+                for chunk in _completed_events(snap, req):
+                    yield chunk
+            return
+        now = time.monotonic()
+        if now >= deadline:
+            err = timeout_error(snap)
+            yield sse("error", err.payload())
+            return
+        if now - last_ping >= PING_INTERVAL_S:
+            last_ping = now
+            yield sse("ping", {"type": "ping"})
+        await asyncio.sleep(min(POLL_INTERVAL_S, max(0.01, deadline - now)))
+
+
+def models_payload(state: AppState) -> dict[str, Any]:
+    rows = state.db.fetchall(
+        """SELECT a.name, a.title, a.status, a.created_at
+           FROM agents a ORDER BY a.name"""
+    )
+    data = [
+        {
+            "type": "model",
+            "id": f"agent:{row['name']}",
+            "display_name": f"{row['name']} — {row['title']}" if row["title"] else row["name"],
+            "created_at": row["created_at"],
+            "guildhouse": {"agent": row["name"], "title": row["title"], "status": row["status"]},
+        }
+        for row in rows
+    ]
+    return {
+        "data": data,
+        "has_more": False,
+        "first_id": data[0]["id"] if data else None,
+        "last_id": data[-1]["id"] if data else None,
+    }
