@@ -23,7 +23,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from .audit import append_audit
+from .automations import AutomationService, prepare_github_events
 from .budget import (
     compute_cost,
     estimate_prompt_tokens,
@@ -84,12 +87,24 @@ def _empty_checkpoint() -> dict[str, Any]:
 
 
 class Runtime:
-    def __init__(self, db: Database, config: Config, service: Service, router: ProviderRouter, topics: TopicService | None = None):
+    def __init__(
+        self,
+        db: Database,
+        config: Config,
+        service: Service,
+        router: ProviderRouter,
+        topics: TopicService | None = None,
+        automations: AutomationService | None = None,
+        github_transport: httpx.AsyncBaseTransport | None = None,
+    ):
         self.db = db
         self.config = config
         self.service = service
         self.router = router
         self.topics = topics or TopicService(db)
+        self.automations = automations or AutomationService(db)
+        self.github_transport = github_transport
+        self._poller_task: asyncio.Task[Any] | None = None
         self.failpoints: dict[str, int] = {}
         self._tasks: dict[str, asyncio.Task[Any]] = {}
         self._stop_evt: asyncio.Event | None = None
@@ -111,6 +126,7 @@ class Runtime:
         self._recover_stale_runs()
         self._started = True
         self._loop_task = asyncio.create_task(self._loop(), name="guildhouse-reconciler")
+        self._poller_task = asyncio.create_task(self._github_poll_loop(), name="guildhouse-github-poller")
 
     async def stop(self, drain_s: float | None = None) -> None:
         """Stop the runtime.
@@ -139,6 +155,8 @@ class Runtime:
         tasks: list[asyncio.Task[Any]] = []
         if self._loop_task is not None:
             tasks.append(self._loop_task)
+        if self._poller_task is not None:
+            tasks.append(self._poller_task)
         tasks.extend(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -146,6 +164,7 @@ class Runtime:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
         self._loop_task = None
+        self._poller_task = None
         self._release_lock()
 
     def _acquire_lock(self, path: Path) -> None:
@@ -196,6 +215,59 @@ class Runtime:
             self.failpoints[name] = count - 1
             raise SimulatedCrash(name)
 
+    # ------------------------------------------------------ github triggers
+    async def _github_poll_loop(self) -> None:
+        assert self._stop_evt is not None
+        while not self._stop_evt.is_set():
+            try:
+                if not self._draining:
+                    await self._poll_github_triggers_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pragma: no cover - defensive: poller must never die
+                log.exception("github trigger poller tick failed")
+            try:
+                await asyncio.wait_for(self._stop_evt.wait(), timeout=0.4)
+            except TimeoutError:
+                pass
+
+    async def _poll_github_triggers_once(self) -> None:
+        import os
+
+        due = self.automations.github_due()
+        for trig in due[:5]:
+            if self._draining or (self._stop_evt is not None and self._stop_evt.is_set()):
+                return
+            cfg = trig["config"]
+            kind = trig["kind"]
+            interval = int(cfg.get("interval_s", 30))
+            api_base = cfg.get("api_base", "https://api.github.com").rstrip("/")
+            repo = cfg["repo"]
+            headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "guildhouse"}
+            token = os.environ.get(cfg.get("token_env", "GITHUB_TOKEN"), "")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            if kind == "github_pull_request":
+                url, params = f"{api_base}/repos/{repo}/pulls", {"state": "open", "sort": "updated", "direction": "desc", "per_page": 30}
+            else:
+                url, params = f"{api_base}/repos/{repo}/actions/runs", {"per_page": 30}
+            try:
+                async with httpx.AsyncClient(transport=self.github_transport, timeout=15.0) as client:
+                    resp = await client.get(url, params=params, headers=headers)
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"GitHub API HTTP {resp.status_code}")
+                data = resp.json()
+                if kind == "github_pull_request":
+                    items = data if isinstance(data, list) else (data.get("items") if isinstance(data, dict) else []) or []
+                else:
+                    items = (data.get("workflow_runs") if isinstance(data, dict) else None) or (data.get("items") if isinstance(data, dict) else None) or []
+                events = prepare_github_events(kind, cfg, {"items": items})
+                self.automations.apply_github_poll(trig["id"], events, interval_s=interval)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.automations.record_github_error(trig["id"], f"{exc.__class__.__name__}: {exc}", interval)
+
     # ----------------------------------------------------------- scheduler
     async def _loop(self) -> None:
         assert self._stop_evt is not None and self._wake_evt is not None
@@ -225,6 +297,7 @@ class Runtime:
         for r in rows:
             self._reconcile_join(r["id"])
         self._cancel_orphaned_children()
+        self.automations.fire_due_schedules()
         self._dispatch_messages()
         self._start_eligible()
 

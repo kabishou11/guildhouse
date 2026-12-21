@@ -449,3 +449,42 @@ export interface TopicDetail {
   activity: TopicActivity[]
   added_link_id?: number
 }
+
+// ----------------------------------------------------------- automations
+export interface Schedule {
+  id: string
+  name: string
+  agent_id: string
+  agent_name: string
+  cron: string
+  timezone: string
+  prompt: string
+  budget_usd: number | null
+  enabled: boolean
+  next_run_at: string
+  last_run_at: string | null
+  last_message_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TriggerKind = 'webhook' | 'github_pull_request' | 'github_workflow_run'
+
+export interface TriggerInfo {
+  id: string
+  name: string
+  agent_id: string
+  agent_name: string
+  kind: TriggerKind
+  config: Record<string, any>
+  prompt_template: string
+  enabled: boolean
+  one_shot: boolean
+  state: Record<string, any>
+  last_fired_at: string | null
+  fire_count: number
+  created_at: string
+  updated_at: string
+  webhook_path: string
+  secret: string
+}

@@ -10,6 +10,7 @@ import {
   Lock,
   Network,
   Search as SearchIcon,
+  Timer,
   Users,
 } from 'lucide-react'
 import { clearToken, get, getToken } from './api'
@@ -27,6 +28,7 @@ import Search from './pages/Search'
 import Team from './pages/Team'
 import Topics from './pages/Topics'
 import TopicDetail from './pages/TopicDetail'
+import Automations from './pages/Automations'
 
 const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -35,6 +37,7 @@ const NAV = [
   { to: '/topics', label: 'Topics', icon: ListTodo },
   { to: '/runs', label: 'Runs', icon: GitBranch },
   { to: '/approvals', label: 'Approvals', icon: Inbox, badge: true },
+  { to: '/automations', label: 'Automations', icon: Timer },
   { to: '/ledger', label: 'Ledger', icon: BookOpen },
   { to: '/search', label: 'Search', icon: SearchIcon },
 ]
@@ -156,6 +159,7 @@ export default function App() {
         <Route path="/runs" element={<Runs />} />
         <Route path="/runs/:id" element={<RunDetail />} />
         <Route path="/approvals" element={<Approvals />} />
+        <Route path="/automations" element={<Automations />} />
         <Route path="/ledger" element={<Ledger />} />
         <Route path="/search" element={<Search />} />
         <Route path="*" element={<Navigate to="/" replace />} />

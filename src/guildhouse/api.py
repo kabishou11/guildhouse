@@ -11,6 +11,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from . import __version__
+from .automations import MAX_WEBHOOK_BODY, WebhookAuthError
 from .config import ConfigError, is_loopback_host
 from .events import format_event
 from .security import SECURITY_HEADERS, LoginLimiter, origin_allowed, token_matches
@@ -84,6 +85,25 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.get("/api/v1/health")
     async def health():
         return {"status": "ok", "name": "guildhouse", "version": __version__}
+
+    @app.post("/api/v1/hooks/{trigger_id}")
+    async def webhook_trigger(trigger_id: str, request: Request):
+        """Public webhook ingress authenticated by HMAC-SHA256, not the owner token."""
+        raw = await request.body()
+        if len(raw) > MAX_WEBHOOK_BODY:
+            return JSONResponse({"error": {"code": "payload_too_large", "message": f"webhook body exceeds {MAX_WEBHOOK_BODY} bytes"}}, status_code=413)
+        try:
+            out = state.automations.handle_webhook(
+                trigger_id,
+                raw,
+                request.headers.get("x-guildhouse-signature"),
+                request.headers.get("x-guildhouse-delivery"),
+            )
+        except WebhookAuthError as exc:
+            return JSONResponse({"error": {"code": "unauthorized", "message": str(exc)}}, status_code=401)
+        if out.get("fired"):
+            state.runtime.wake()
+        return JSONResponse(out, status_code=202)
 
     @app.get("/api/v1/me", dependencies=[auth])
     async def me():
@@ -292,6 +312,57 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.get("/api/v1/org", dependencies=[auth])
     async def org():
         return state.service.org_graph()
+
+    # ----------------------------------------------------------- automations
+    @app.get("/api/v1/schedules", dependencies=[auth])
+    async def list_schedules():
+        return {"schedules": state.automations.list_schedules()}
+
+    @app.post("/api/v1/schedules", dependencies=[auth], status_code=201)
+    async def create_schedule(payload: dict[str, Any] = Body(...)):
+        return state.automations.create_schedule(payload)
+
+    @app.get("/api/v1/schedules/{schedule_id}", dependencies=[auth])
+    async def get_schedule(schedule_id: str):
+        return state.automations.get_schedule(schedule_id)
+
+    @app.patch("/api/v1/schedules/{schedule_id}", dependencies=[auth])
+    async def update_schedule(schedule_id: str, payload: dict[str, Any] = Body(...)):
+        out = state.automations.update_schedule(schedule_id, payload)
+        state.runtime.wake()
+        return out
+
+    @app.delete("/api/v1/schedules/{schedule_id}", dependencies=[auth])
+    async def delete_schedule(schedule_id: str):
+        return state.automations.delete_schedule(schedule_id)
+
+    @app.post("/api/v1/schedules/{schedule_id}/run", dependencies=[auth])
+    async def run_schedule_now(schedule_id: str):
+        out = state.automations.run_schedule_now(schedule_id)
+        state.runtime.wake()
+        return out
+
+    @app.get("/api/v1/triggers", dependencies=[auth])
+    async def list_triggers():
+        return {"triggers": state.automations.list_triggers()}
+
+    @app.post("/api/v1/triggers", dependencies=[auth], status_code=201)
+    async def create_trigger(payload: dict[str, Any] = Body(...)):
+        return state.automations.create_trigger(payload)
+
+    @app.get("/api/v1/triggers/{trigger_id}", dependencies=[auth])
+    async def get_trigger(trigger_id: str):
+        return state.automations.get_trigger(trigger_id)
+
+    @app.patch("/api/v1/triggers/{trigger_id}", dependencies=[auth])
+    async def update_trigger(trigger_id: str, payload: dict[str, Any] = Body(...)):
+        out = state.automations.update_trigger(trigger_id, payload)
+        state.runtime.wake()
+        return out
+
+    @app.delete("/api/v1/triggers/{trigger_id}", dependencies=[auth])
+    async def delete_trigger(trigger_id: str):
+        return state.automations.delete_trigger(trigger_id)
 
     # ------------------------------------------------------------------ team
     @app.get("/api/v1/team", dependencies=[auth])

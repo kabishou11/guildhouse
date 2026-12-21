@@ -44,6 +44,7 @@ flowchart LR
 | `untrusted.py` | Nonce-tagged envelopes, tag escaping, injection flag scanner |
 | `providers/` | Normalized messages, OpenAI-compatible and Anthropic adapters, deterministic mock scripts |
 | `org.py` / `topics.py` | Reporting lines, collaboration groups; versioned Topics with optimistic brief updates and agent-tool permissions |
+| `automations.py` | Cron math, idempotent occurrence messages, schedules & triggers CRUD, HMAC webhook verification, condition/template engine, GitHub payload filtering and poll bookkeeping |
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
 | `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE, auth, Origin enforcement, headers, rate limiter |
@@ -61,6 +62,7 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `messages` | Durable inbox: sender kind, reply_to, subject, body, `status` (`queued`/`running`/`answered`/`failed`/`cancelled`), `run_id` |
 | `sessions` | One task tree: title, root agent, `budget_cap_usd`, `max_depth`, `status`, `next_seq` |
 | `runs` | Node of the tree: `session_id`, `agent_id`, `charter_id`, `parent_run_id`, `parent_tool_call_id`, `depth`, `kind` (`root`/`delegation`), `status`, `termination_reason`, `goal`, `brief`, `scope_paths`, `tools`, `checkpoint`, `attempt`, `summary`, `error`, `flags`, `cost_usd`, `reserved_usd`, `turns`, `active_ms`. Unique `(parent_run_id, parent_tool_call_id)` |
+| `messages` (automation columns) | `origin` (`owner`/`agent`/`schedule`/`trigger`/`channel`), `origin_ref`, `occurrence_key` (unique, partial), `budget_cap_usd`; chain fields `source_run_id`, `chain_id`, `chain_hop` |
 | `events` | Append-only stream per session: `session_seq` unique per session, `run_seq` unique per run, `type`, `payload`, `ts` |
 | `llm_calls` | One row per model call attempt: `call_index`, `attempt`, `request_hash`, `request_json`, `status` (`prepared`/`completed`/`failed`/`outcome_unknown`), `response_json`, usage, `cost_usd`, `reserved_usd` |
 | `approvals` | Durable human requests: `run_id`, `tool_call_id`, `args_hash`, `request`, `status` (`pending`/`approved`/`denied`/`expired`/`cancelled`), decision fields. Partial unique index on pending `(run_id, tool_call_id, args_hash)` |
@@ -73,6 +75,8 @@ All timestamps are ISO-8601 UTC strings. IDs are prefixed (`agt_`, `chr_`, `msg_
 | `collaboration_groups`, `group_members` | Named cross-functional groups with per-member `responsibility` |
 | `topics` | Coordination records: title/purpose/completion boundary, responsible agent, status, versioned brief columns, `waiting_on`, `result_ready_version`, timestamps |
 | `topic_participants`, `topic_links`, `topic_activity` | Topic membership, evidence links, contiguous causal log (`UNIQUE(topic_id, seq)`) |
+| `schedules` | Cron schedules: `cron`, `timezone`, `prompt`, optional `budget_usd`, `enabled`, `next_run_at`, `last_run_at`, `last_message_id` |
+| `triggers` | Webhook / GitHub triggers: `kind`, `config`, `secret`, `prompt_template`, `enabled`, `one_shot`, `state` (seen map, poll bookkeeping), `fire_count`, `last_fired_at` |
 | `search_fts` | FTS5 virtual table (`trigram`): `kind` (`message`/`report`/`artifact`/`topic`), `ref_id`, `agent_id`, `session_id`, `title`, `body` |
 
 ## Run lifecycle
@@ -210,6 +214,15 @@ everything with `session_seq > cursor`, then tails; idle connections get a `: pi
 consumes it with `fetch` streaming (so the bearer header works) and reconnects from the last seen sequence. Events are
 not pruned in v0.1; `GET /api/v1/runs/{id}` returns the newest 2000 events plus `events_truncated`/`events_total`
 when a session is longer, and older events remain reachable via the SSE cursor.
+
+## Automations
+
+Schedules and triggers share one idempotent primitive: `enqueue_occurrence` inserts a queued `system` message with a
+unique `occurrence_key` in the same write transaction as the caller's bookkeeping (advancing `next_run_at`, updating
+trigger `state`/`fire_count`). The dispatcher turns it into a root run like any other message. The reconciler calls
+`fire_due_schedules()` each tick; GitHub triggers are polled by a separate background poller task that performs HTTP
+outside any transaction and applies results (baseline on first poll, fire on new/changed items) in one short write
+transaction. Details: [automations.md](automations.md).
 
 ## Search
 
