@@ -18,8 +18,9 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - **Cumulative spend ceiling (schema v10)**: `gateway_keys.max_spend_usd` caps total tree cost across a key's calls (from the `gateway_calls` ledger): once `spend_usd` reaches the ceiling new calls return `403 permission_error` before any run or log row is created; below it the per-call budget is clamped to the remaining allowance so runs cannot be admitted past the ceiling; `--max-spend` on `guild gateway new`, `spend / limit` column in `guild gateway keys`; raise/clear the ceiling or create a new key to continue.
 - **Gateway WebUI page**: new `/gateway` page (nav “Gateway”) to create scoped keys (agent toggles, per-call/lifetime/wait/rate limits), reveal the one-time secret, pause/resume/delete keys, read the quick-test endpoints snippet, and browse/filter the live call log with run status and tree cost. Screenshot added to READMEs.
 - Fix gateway key per-call ceiling above the agent's charter cap: the default budget is now clamped to the charter cap instead of being passed to `assign` and rejected.
+- **Thread memory inspection & forget**: owner-only `GET /api/v1/gateway/threads?agent=&limit=` (metadata only: thread key, agent, exchanges, chars, pending, timestamps — never transcript text) and `DELETE /api/v1/gateway/threads/{id}` (forgets immediately, audited as `gateway_thread.deleted`, pending runs finish without recording a turn); CLI `guild gateway threads [--agent]` / `gateway thread-rm`; Gateway WebUI page gains a “Thread memory” section with forget buttons. Scoped keys cannot access these routes.
 - Fix thread-memory composition silently skipping short exchanges (< 100 chars).
-- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 12 new tests since 0.2.0 (87 total).
+- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 13 new tests since 0.2.0 (88 total).
 
 ## [0.2.0] — 2026-12-21
 

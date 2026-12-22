@@ -497,3 +497,71 @@ async def test_gateway_openai_chat_completions_models_and_streaming():
             detail = await wait_run(state, error["run_id"])
             check(detail["run"]["status"] == "completed", detail["run"]["status"])
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_thread_memory_admin_list_filters_and_forget():
+    seen: list[str] = []
+
+    def scout(messages, tools):
+        seen.append(str(messages[-1].get("content") or ""))
+        return final("Thread memory answer.")
+
+    async with Env("gw7", {"gw-mem": scout}, [agent_spec("scout", "gw-mem"), agent_spec("other", "gw-mem")], BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # one owner thread and one namespaced scoped-key thread
+            r = await client.post(
+                "/v1/messages",
+                headers={**owner, "x-guildhouse-thread": "release-42"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Remember ORCHID for the release."}]},
+            )
+            check(r.status_code == 200, r.text)
+            key = (await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "team-a", "allowed_agents": ["scout"]})).json()["key"]
+            r = await client.post(
+                "/v1/messages",
+                headers={"x-api-key": key, "x-guildhouse-thread": "shared"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Remember FALCON in the key thread."}]},
+            )
+            check(r.status_code == 200, r.text)
+
+            # list is metadata-only and shows the namespaced key
+            r = await client.get("/api/v1/gateway/threads", headers=owner)
+            check(r.status_code == 200, r.text)
+            threads = r.json()["threads"]
+            check(len(threads) == 2, threads)
+            by_key = {t["thread_key"]: t for t in threads}
+            check(set(by_key) == {"release-42", "team-a:shared"}, list(by_key))
+            t0 = by_key["release-42"]
+            check(t0["agent"] == "scout" and t0["turn_count"] == 1 and t0["turns"] == 2 and t0["chars"] > 0 and t0["pending"] == 0, t0)
+            check("ORCHID" not in r.text and "FALCON" not in r.text, "thread list leaked transcript text")
+
+            # agent filter (name, other agent, unknown)
+            f1 = (await client.get("/api/v1/gateway/threads", headers=owner, params={"agent": "scout"})).json()["threads"]
+            f2 = (await client.get("/api/v1/gateway/threads", headers=owner, params={"agent": "other"})).json()["threads"]
+            f3 = (await client.get("/api/v1/gateway/threads", headers=owner, params={"agent": "ghost"})).json()["threads"]
+            check(len(f1) == 2 and f2 == [] and f3 == [], (len(f1), f2, f3))
+
+            # scoped keys cannot read or manage thread memory
+            rr = await client.get("/api/v1/gateway/threads", headers={"x-api-key": key})
+            check(rr.status_code == 401, rr.status_code)
+
+            # forget the owner thread → gone from the list, audited; the next call starts fresh
+            rr = await client.delete(f"/api/v1/gateway/threads/{t0['id']}", headers=owner)
+            check(rr.status_code == 200 and rr.json()["removed"] == t0["id"] and rr.json()["thread_key"] == "release-42", rr.text)
+            remaining = (await client.get("/api/v1/gateway/threads", headers=owner)).json()["threads"]
+            check([t["thread_key"] for t in remaining] == ["team-a:shared"], remaining)
+            audit = state.db.fetchall("SELECT * FROM audit_log WHERE action = 'gateway_thread.deleted'")
+            check(len(audit) == 1 and audit[0]["actor"] == "owner" and json.loads(audit[0]["data"])["thread_key"] == "release-42", [dict(a) for a in audit])
+            r = await client.post(
+                "/v1/messages",
+                headers={**owner, "x-guildhouse-thread": "release-42"},
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "What did I ask you to remember?"}]},
+            )
+            check(r.status_code == 200, r.text)
+            check("Earlier in this gateway thread" not in seen[-1] and "ORCHID" not in seen[-1], seen[-1][:300])
+            rr = await client.delete("/api/v1/gateway/threads/gwt_missing", headers=owner)
+            check(rr.status_code == 404 and rr.json()["error"]["code"] == "not_found", rr.text)
+            check(state.service.audit_verify()["ok"], "audit chain broken")
