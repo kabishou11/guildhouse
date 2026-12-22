@@ -78,7 +78,8 @@ history with `key_id` set to `null` and the `key_name` snapshot intact; `spend_u
 call log.
 
 The **Gateway** page in the WebUI does all of this without curl: key cards with call/spend/limit meters, a create form
-with a one-time secret panel, pause/resume/delete, and the live call log with a key filter.
+with a one-time secret panel, an **Edit** form for allowlists and limits, pause/resume/delete, and the live call log
+with a key filter.
 
 For scoped keys the **verified key name is the caller**: `subject`/`origin_ref`/audit actor
 (`gateway:<name>`) use the key name and any self-declared `caller` header/metadata is ignored. Thread memory is
