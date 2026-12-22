@@ -1361,6 +1361,39 @@ def gateway_key_new(
     )
 
 
+@gateway_app.command("set")
+def gateway_key_set(
+    ctx: typer.Context,
+    key_id: str = typer.Argument(...),
+    agent: list[str] | None = typer.Option(None, "--agent", help="Replace allowed agents (repeatable)."),  # noqa: B008
+    all_agents: bool = typer.Option(False, "--all-agents", help="Clear the agent allowlist (allow every agent)."),
+    max_budget: float = typer.Option(None, "--max-budget", help="Per-call cap in USD (0 clears)."),
+    max_spend: float = typer.Option(None, "--max-spend", help="Lifetime spend cap in USD (0 clears)."),
+    max_wait: float = typer.Option(None, "--max-wait", help="Wait ceiling in seconds (0 clears)."),
+    rate_limit: int = typer.Option(None, "--rate-limit", help="Requests per minute 1-600 (0 clears)."),
+) -> None:
+    """Update a gateway key's allowlist or limits (pass 0 to clear a numeric limit)."""
+    if agent and all_agents:
+        console.print("[red]Use either --agent or --all-agents, not both.[/red]")
+        raise typer.Exit(1)
+    payload: dict[str, Any] = {}
+    if all_agents:
+        payload["allowed_agents"] = []
+    elif agent:
+        payload["allowed_agents"] = list(agent)
+    for field, value in (("max_budget_usd", max_budget), ("max_spend_usd", max_spend), ("max_wait_s", max_wait), ("rate_limit_rpm", rate_limit)):
+        if value is not None:
+            payload[field] = value if value > 0 else None
+    if not payload:
+        console.print("[red]Nothing to update.[/red] Pass --agent/--all-agents or a limit (use 0 to clear).")
+        raise typer.Exit(1)
+    data = _call(ctx, "PATCH", f"/api/v1/gateway/keys/{key_id}", json=payload)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    console.print(f"Updated gateway key {data['id']} ({data['name']}).")
+
+
 @gateway_app.command("pause")
 def gateway_key_pause(ctx: typer.Context, key_id: str = typer.Argument(...)) -> None:
     """Pause a gateway key (requests with it are rejected until resumed)."""

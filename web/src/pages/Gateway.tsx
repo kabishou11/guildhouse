@@ -24,6 +24,23 @@ function parseNumber(raw: string): number | null {
   return Number(raw)
 }
 
+function validateLimits(budget: string, spend: string, wait: string, rate: string): string | null {
+  for (const [label, raw] of [
+    ['Max budget', budget],
+    ['Max spend', spend],
+    ['Max wait', wait],
+  ] as const) {
+    if (raw.trim() && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) {
+      return `${label} must be a positive number (or leave it empty).`
+    }
+  }
+  if (wait.trim() && Number(wait) > 600) return 'Max wait must be at most 600 seconds.'
+  if (rate.trim() && (!Number.isInteger(Number(rate)) || Number(rate) < 1 || Number(rate) > 600)) {
+    return 'Rate limit must be a whole number between 1 and 600 requests per minute.'
+  }
+  return null
+}
+
 function KeyLimits({ k }: { k: GatewayKey }) {
   const pct = k.max_spend_usd ? Math.min(100, (k.spend_usd / k.max_spend_usd) * 100) : 0
   return (
@@ -96,6 +113,13 @@ export default function Gateway() {
   const [rateLimit, setRateLimit] = useState('')
   const [err, setErr] = useState('')
   const [created, setCreated] = useState<GatewayKeyCreated | null>(null)
+  const [editing, setEditing] = useState<GatewayKey | null>(null)
+  const [eAllowed, setEAllowed] = useState<string[]>([])
+  const [eBudget, setEBudget] = useState('')
+  const [eSpend, setESpend] = useState('')
+  const [eWait, setEWait] = useState('')
+  const [eRate, setERate] = useState('')
+  const [eErr, setEErr] = useState('')
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['gateway'] })
@@ -128,6 +152,21 @@ export default function Gateway() {
       invalidate()
     },
   })
+  const edit = useMutation({
+    mutationFn: (id: string) =>
+      patch(`/api/v1/gateway/keys/${id}`, {
+        allowed_agents: eAllowed,
+        max_budget_usd: parseNumber(eBudget),
+        max_spend_usd: parseNumber(eSpend),
+        max_wait_s: parseNumber(eWait),
+        rate_limit_rpm: eRate.trim() ? Number(eRate) : null,
+      }),
+    onSuccess: () => {
+      setEditing(null)
+      setEErr('')
+      invalidate()
+    },
+  })
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => patch(`/api/v1/gateway/keys/${id}`, { enabled }),
     onSuccess: invalidate,
@@ -154,26 +193,40 @@ export default function Gateway() {
       setErr('Name must be 2–40 characters: lowercase letters, digits, "-" or "_", starting with a letter or digit.')
       return
     }
-    for (const [label, raw] of [
-      ['Max budget', maxBudget],
-      ['Max spend', maxSpend],
-      ['Max wait', maxWait],
-    ] as const) {
-      if (raw.trim() && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) {
-        setErr(`${label} must be a positive number (or leave it empty).`)
-        return
-      }
-    }
-    if (maxWait.trim() && Number(maxWait) > 600) {
-      setErr('Max wait must be at most 600 seconds.')
-      return
-    }
-    if (rateLimit.trim() && (!Number.isInteger(Number(rateLimit)) || Number(rateLimit) < 1 || Number(rateLimit) > 600)) {
-      setErr('Rate limit must be a whole number between 1 and 600 requests per minute.')
+    const problem = validateLimits(maxBudget, maxSpend, maxWait, rateLimit)
+    if (problem) {
+      setErr(problem)
       return
     }
     setErr('')
     create.mutate()
+  }
+
+  const openEdit = (k: GatewayKey) => {
+    setShowNew(false)
+    setEditing(k)
+    setEAllowed(k.allowed_agents)
+    setEBudget(k.max_budget_usd !== null ? String(k.max_budget_usd) : '')
+    setESpend(k.max_spend_usd !== null ? String(k.max_spend_usd) : '')
+    setEWait(k.max_wait_s !== null ? String(k.max_wait_s) : '')
+    setERate(k.rate_limit_rpm !== null ? String(k.rate_limit_rpm) : '')
+    setEErr('')
+    edit.reset()
+  }
+
+  const toggleEditAgent = (agentName: string) => {
+    setEAllowed((current) => (current.includes(agentName) ? current.filter((a) => a !== agentName) : [...current, agentName]))
+  }
+
+  const submitEdit = () => {
+    if (!editing) return
+    const problem = validateLimits(eBudget, eSpend, eWait, eRate)
+    if (problem) {
+      setEErr(problem)
+      return
+    }
+    setEErr('')
+    edit.mutate(editing.id)
   }
 
   const base = window.location.origin
@@ -352,6 +405,84 @@ export default function Gateway() {
           </section>
         )}
 
+        {editing && (
+          <section className="gh-card fade-up mb-5 px-5 py-5">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <div className="eyebrow !text-ink">Edit key · {editing.name}</div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                  Changes apply to the next call. Leave a limit empty to remove it; {editing.key_prefix}… stays unchanged.
+                </p>
+              </div>
+              <button className="btn btn-ghost btn-sm !px-2" aria-label="Close edit" onClick={() => setEditing(null)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <div className="field-label">Allowed agents</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {agents.map((a) => {
+                    const on = eAllowed.includes(a.name)
+                    return (
+                      <button
+                        key={a.name}
+                        type="button"
+                        onClick={() => toggleEditAgent(a.name)}
+                        className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition ${
+                          on ? 'border-ink bg-ink text-paper' : 'border-line bg-card text-ink-soft hover:border-ink/40'
+                        }`}
+                      >
+                        {a.name}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="mt-1 text-[11.5px] text-muted">{eAllowed.length ? 'Only these agents can be called (and listed).' : 'None selected → all agents are allowed.'}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="field-label" htmlFor="ge-budget">
+                    Per-call cap (USD)
+                  </label>
+                  <input id="ge-budget" className="input mono !text-[12.5px]" placeholder="charter cap" inputMode="decimal" value={eBudget} onChange={(e) => setEBudget(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="ge-spend">
+                    Lifetime spend cap (USD)
+                  </label>
+                  <input id="ge-spend" className="input mono !text-[12.5px]" placeholder="unlimited" inputMode="decimal" value={eSpend} onChange={(e) => setESpend(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="ge-wait">
+                    Max wait (seconds)
+                  </label>
+                  <input id="ge-wait" className="input mono !text-[12.5px]" placeholder="default (120)" inputMode="decimal" value={eWait} onChange={(e) => setEWait(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="ge-rate">
+                    Rate limit (req/min)
+                  </label>
+                  <input id="ge-rate" className="input mono !text-[12.5px]" placeholder="unlimited" inputMode="numeric" value={eRate} onChange={(e) => setERate(e.target.value)} />
+                </div>
+              </div>
+            </div>
+            {(eErr || edit.error) && (
+              <div className="mt-3">
+                <ErrorNote error={eErr || edit.error} />
+              </div>
+            )}
+            <div className="mt-4 flex items-center gap-2">
+              <button className="btn btn-accent" onClick={submitEdit} disabled={edit.isPending}>
+                {edit.isPending ? <Spinner size={14} /> : <KeyRound size={14} />} Save changes
+              </button>
+              <button className="btn btn-ghost" onClick={() => setEditing(null)}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
+
         {keysQ.isLoading ? (
           <div className="flex items-center gap-2 py-8 text-muted">
             <Spinner /> Loading gateway keys…
@@ -387,6 +518,9 @@ export default function Gateway() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <button className="btn btn-ghost btn-sm" onClick={() => openEdit(k)}>
+                      Edit
+                    </button>
                     <button className="btn btn-sm" disabled={toggle.isPending} onClick={() => toggle.mutate({ id: k.id, enabled: !k.enabled })}>
                       {k.enabled ? 'Pause' : 'Resume'}
                     </button>
