@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from .audit import append_audit
 from .gateway_keys import record_gateway_call
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .untrusted import wrap_untrusted
@@ -915,3 +916,68 @@ def models_payload(state: AppState, principal: GatewayPrincipal | None = None) -
         "first_id": data[0]["id"] if data else None,
         "last_id": data[-1]["id"] if data else None,
     }
+
+
+# ------------------------------------------------------- thread memory admin
+def _thread_payload(row: Any) -> dict[str, Any]:
+    try:
+        turns = json.loads(row["turns"] or "[]")
+    except (TypeError, ValueError):
+        turns = []
+    try:
+        pending = json.loads(row["pending"] or "{}")
+    except (TypeError, ValueError):
+        pending = {}
+    if not isinstance(turns, list):
+        turns = []
+    chars = sum(len(t["text"]) for t in turns if isinstance(t, dict) and isinstance(t.get("text"), str))
+    return {
+        "id": row["id"],
+        "thread_key": row["thread_key"],
+        "agent": row["agent_name"],
+        "agent_id": row["agent_id"],
+        "turn_count": int(row["turn_count"] or 0),
+        "turns": len(turns),
+        "chars": chars,
+        "pending": len(pending) if isinstance(pending, dict) else 0,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_threads(state: AppState, *, agent: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    """Metadata for stored gateway thread memories (never the transcript text itself)."""
+    conn = state.db.read()
+    sql = """SELECT t.*, a.name AS agent_name FROM gateway_threads t JOIN agents a ON a.id = t.agent_id"""
+    params: list[Any] = []
+    if agent:
+        row = conn.execute("SELECT id FROM agents WHERE id = ? OR name = ?", (agent, agent)).fetchone()
+        if row is None:
+            return []
+        sql += " WHERE t.agent_id = ?"
+        params.append(row["id"])
+    sql += " ORDER BY t.updated_at DESC, t.rowid DESC LIMIT ?"
+    params.append(max(1, min(int(limit), 200)))
+    return [_thread_payload(row) for row in conn.execute(sql, tuple(params)).fetchall()]
+
+
+def delete_thread(state: AppState, thread_id: str) -> dict[str, Any]:
+    """Forget one gateway thread's memory. Pending runs finish, but their turn is not recorded."""
+    with state.db.write() as conn:
+        row = conn.execute(
+            "SELECT t.*, a.name AS agent_name FROM gateway_threads t JOIN agents a ON a.id = t.agent_id WHERE t.id = ?",
+            (thread_id,),
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"gateway thread {thread_id!r} not found")
+        payload = _thread_payload(row)
+        conn.execute("DELETE FROM gateway_threads WHERE id = ?", (thread_id,))
+        append_audit(
+            conn,
+            "owner",
+            "gateway_thread.deleted",
+            "gateway_thread",
+            thread_id,
+            {"agent": payload["agent"], "thread_key": payload["thread_key"], "turns": payload["turns"], "pending": payload["pending"]},
+        )
+        return {"removed": thread_id, "thread_key": row["thread_key"], "agent": payload["agent"]}

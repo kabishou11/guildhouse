@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Plus, Route, ShieldCheck, Trash2, X } from 'lucide-react'
 import { api, get, patch, post } from '../api'
-import type { Agent, GatewayCall, GatewayKey, GatewayKeyCreated } from '../types'
+import type { Agent, GatewayCall, GatewayKey, GatewayKeyCreated, GatewayThread } from '../types'
 import {
   Avatar,
   CopyButton,
@@ -77,9 +77,15 @@ export default function Gateway() {
     queryFn: () => get<{ calls: GatewayCall[] }>('/api/v1/gateway/calls', { key: keyFilter || undefined, limit: 50 }),
     refetchInterval: 4000,
   })
+  const threadsQ = useQuery({
+    queryKey: ['gateway', 'threads'],
+    queryFn: () => get<{ threads: GatewayThread[] }>('/api/v1/gateway/threads', { limit: 50 }),
+    refetchInterval: 6000,
+  })
   const agents = agentsQ.data?.agents || []
   const keys = keysQ.data?.keys || []
   const calls = callsQ.data?.calls || []
+  const threads = threadsQ.data?.threads || []
 
   const [showNew, setShowNew] = useState(false)
   const [name, setName] = useState('')
@@ -129,6 +135,13 @@ export default function Gateway() {
   const remove = useMutation({
     mutationFn: (id: string) => api(`/api/v1/gateway/keys/${id}`, { method: 'DELETE' }),
     onSuccess: invalidate,
+  })
+  const removeThread = useMutation({
+    mutationFn: (id: string) => api(`/api/v1/gateway/threads/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['gateway'] })
+      qc.invalidateQueries({ queryKey: ['audit'] })
+    },
   })
 
   const toggleAgent = (agentName: string) => {
@@ -465,6 +478,55 @@ export default function Gateway() {
                   {c.run_status ? <StatusStamp status={c.run_status} /> : <span className="font-mono text-[10px] text-faint">no run</span>}
                   <span className="w-16 text-right font-mono text-[11.5px] text-ink">{fmtCost(c.cost_usd)}</span>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-9">
+        <SectionTitle>Thread memory · {threads.length}</SectionTitle>
+        {threadsQ.isLoading ? (
+          <div className="flex items-center gap-2 py-8 text-muted">
+            <Spinner /> Loading thread memory…
+          </div>
+        ) : threadsQ.error ? (
+          <ErrorNote error={threadsQ.error} />
+        ) : threads.length === 0 ? (
+          <EmptyState
+            icon={<Route size={26} />}
+            title="No thread memory yet"
+            body="Calls with metadata.thread_id keep a bounded transcript per (agent, thread key). Memory is listed here — and can be forgotten at any time."
+          />
+        ) : (
+          <div className="gh-card overflow-hidden">
+            {threads.map((t) => (
+              <div key={t.id} className="flex flex-wrap items-center gap-3 border-b border-line/70 px-4 py-3 last:border-b-0">
+                <Avatar name={t.agent} size={22} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link to={`/agents/${t.agent}`} className="mono text-[12px] font-medium text-ink hover:text-accent">
+                      {t.agent}
+                    </Link>
+                    <span className="break-all font-mono text-[11.5px] text-ink-soft">{t.thread_key}</span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[10.5px] text-muted">
+                    <span>{t.turn_count} exchanges</span>
+                    <span>{t.chars} chars stored (max 6000)</span>
+                    {t.pending > 0 && <span className="text-accent-deep">{t.pending} pending</span>}
+                    <span>updated {timeAgo(t.updated_at)}</span>
+                  </div>
+                </div>
+                <button
+                  className="btn btn-ghost btn-sm !px-2 text-accent-deep"
+                  title="Forget thread memory"
+                  disabled={removeThread.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Forget thread memory for "${t.thread_key}" on ${t.agent}? The next call with this thread id starts fresh.`)) removeThread.mutate(t.id)
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
               </div>
             ))}
           </div>

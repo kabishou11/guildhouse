@@ -145,9 +145,12 @@ guild --data ~/.guildhouse gateway new release-bot --agent scout --agent auditor
   --max-budget 0.25 --max-spend 5.00 --max-wait 60 --rate-limit 30
 guild --data ~/.guildhouse gateway pause gky_… | gateway resume gky_… | gateway rm gky_…
 guild --data ~/.guildhouse gateway calls [--key analytics] [--limit 30]
+guild --data ~/.guildhouse gateway threads [--agent scout] [--limit 50]
+guild --data ~/.guildhouse gateway thread-rm gwt_…
 ```
 
-`gateway calls` lists recent gateway model calls with key, caller, agent, run status and tree cost.
+`gateway calls` lists recent gateway model calls with key, caller, agent, run status and tree cost; `gateway threads`
+shows stored thread-memory metadata and `gateway thread-rm` forgets one thread.
 `gateway new` prints the `ghk_…` secret once; only a hash is stored. `gateway keys` shows limits, per-minute rate
 and call count (`calls_total`). Scoped keys work on `POST /v1/messages` and `POST /v1/chat/completions` only, with
 the allowed-agent / budget / wait / rate limits described in [gateway.md](gateway.md#scoped-gateway-keys).

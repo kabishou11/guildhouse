@@ -122,6 +122,22 @@ scoped to `(agent, thread_id)` and stored in the `gateway_threads` table (schema
 - Memory is **not** shared across agents or threads, is not embedded/searched semantically, and is not a
   substitute for Topics: it is a bounded transcript meant to keep a gateway conversation coherent.
 
+**Inspecting and forgetting memory (owner only).** Thread memory is visible as metadata and can be deleted at any
+time — scoped gateway keys cannot access these routes, and transcript text is never returned by the list:
+
+```sh
+guild --data ~/.guildhouse gateway threads [--agent scout] [--limit 50]
+guild --data ~/.guildhouse gateway thread-rm gwt_…
+curl -s -H "Authorization: Bearer $OWNER_TOKEN" http://127.0.0.1:8787/api/v1/gateway/threads
+curl -s -X DELETE -H "Authorization: Bearer $OWNER_TOKEN" http://127.0.0.1:8787/api/v1/gateway/threads/gwt_…
+```
+
+`GET /api/v1/gateway/threads` returns `id, thread_key, agent, agent_id, turn_count, turns, chars, pending,
+created_at, updated_at` (filter with `?agent=<name or id>`). `DELETE /api/v1/gateway/threads/{id}` forgets the
+thread immediately and writes a `gateway_thread.deleted` audit entry, so the next call with that `thread_id`
+starts fresh; a run that is still pending finishes normally but its turn is not recorded. The **Gateway** page in
+the WebUI lists the same metadata under “Thread memory” with a forget button.
+
 ## OpenAI Chat Completions (`POST /v1/chat/completions`)
 
 The same gateway call is also exposed in the OpenAI wire format for harnesses and SDKs that speak Chat

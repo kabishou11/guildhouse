@@ -1239,6 +1239,43 @@ def gateway_keys_ls(ctx: typer.Context) -> None:
     console.print(table)
 
 
+@gateway_app.command("threads")
+def gateway_threads_ls(
+    ctx: typer.Context,
+    agent: str = typer.Option(None, "--agent", help="Filter by agent name or id."),
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+) -> None:
+    """List stored gateway thread memories (metadata only — never the transcript)."""
+    params: dict[str, Any] = {"limit": limit}
+    if agent:
+        params["agent"] = agent
+    data = _call(ctx, "GET", "/api/v1/gateway/threads", params=params)
+    if ctx.obj.json_out:
+        _emit_json(data)
+        return
+    table = Table(title="Gateway thread memory")
+    table.add_column("id", style="dim")
+    table.add_column("agent", style="bold")
+    table.add_column("thread key")
+    table.add_column("turns", justify="right")
+    table.add_column("chars", justify="right")
+    table.add_column("pending", justify="right")
+    table.add_column("updated", style="dim")
+    threads = data["threads"]
+    if not threads:
+        table.add_row("—", "—", "(none)", "—", "—", "—", "—")
+    for t in threads:
+        table.add_row(t["id"], t["agent"], t["thread_key"], str(t["turn_count"]), str(t["chars"]), str(t["pending"]), t["updated_at"])
+    console.print(table)
+
+
+@gateway_app.command("thread-rm")
+def gateway_thread_rm(ctx: typer.Context, thread_id: str = typer.Argument(...)) -> None:
+    """Forget one gateway thread memory (the next call with that thread id starts fresh)."""
+    data = _call(ctx, "DELETE", f"/api/v1/gateway/threads/{thread_id}")
+    _emit_json(data) if ctx.obj.json_out else console.print(f"Forgot thread memory {data['removed']} ({data['agent']} · {data['thread_key']}).")
+
+
 @gateway_app.command("calls")
 def gateway_calls_ls(
     ctx: typer.Context,

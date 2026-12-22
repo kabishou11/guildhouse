@@ -621,3 +621,16 @@ export interface GatewayCall {
   cost_usd: number
   created_at: string
 }
+
+export interface GatewayThread {
+  id: string
+  thread_key: string
+  agent: string
+  agent_id: string
+  turn_count: number
+  turns: number
+  chars: number
+  pending: number
+  created_at: string
+  updated_at: string
+}

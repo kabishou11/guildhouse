@@ -645,6 +645,14 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     async def list_gateway_calls(key: str | None = None, limit: int = Query(50, ge=1, le=200)):
         return {"calls": state.gateway_keys.list_calls(key=key, limit=limit)}
 
+    @app.get("/api/v1/gateway/threads", dependencies=[auth])
+    async def list_gateway_threads(agent: str | None = None, limit: int = Query(100, ge=1, le=200)):
+        return {"threads": gateway_mod.list_threads(state, agent=agent, limit=limit)}
+
+    @app.delete("/api/v1/gateway/threads/{thread_id}", dependencies=[auth])
+    async def delete_gateway_thread(thread_id: str):
+        return gateway_mod.delete_thread(state, thread_id)
+
     @app.get("/v1/models")
     async def gateway_models(request: Request):
         principal = require_gateway_auth(request)
