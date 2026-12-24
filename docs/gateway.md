@@ -12,6 +12,7 @@ POST /v1/chat/completions    model = "agent:<name>"   → the same, in OpenAI ch
 GET  /v1/models                                     → the agents (Anthropic + OpenAI model shapes)
 GET  /v1/models/{id}                                → single model detail (scoped keys see allowed agents)
 GET  /v1/gateway/runs/{run_id}                      → structured status / result for polling
+POST /v1/gateway/runs/{run_id}/cancel               → cancel a run (scoped keys: allowed agents only)
 ```
 
 The request goes through the exact same path as `POST /api/v1/agents/{ref}/assign`: charter validation, tree
@@ -72,6 +73,12 @@ guild --data ~/.guildhouse gateway calls [--key analytics] [--limit 30]
 curl -s -H "Authorization: Bearer $OWNER_TOKEN" \
   "http://127.0.0.1:8787/api/v1/gateway/calls?key=analytics&limit=50"
 ```
+
+**Cancelling a run** from the gateway surface: `POST /v1/gateway/runs/{run_id}/cancel` with body `{"reason": "..."}`
+(optional). Scoped keys can cancel runs whose agent is in their allowlist; the owner token can cancel anything. The
+response carries `run_id`, `cancelled_ids` (empty when the run was already terminal) and the post-cancel `run_status`.
+Cancelling is monotonic — pending approvals become `cancelled`, active tasks are cancelled, reservations are settled
+conservatively. The audit actor is `gateway:<key name>` for scoped keys.
 
 `GET /api/v1/gateway/calls` (owner token only) returns:
 `id, key_id, key_name, caller, agent, agent_id, run_id, session_id, thread_key, run_status, termination_reason, cost_usd, created_at`.

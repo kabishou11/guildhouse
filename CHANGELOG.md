@@ -31,7 +31,8 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - **Provider streaming + token-level timeline**: `complete_stream(on_text)` on every adapter — OpenAI Chat Completions SSE (`stream_options.include_usage`), Anthropic Messages SSE (message_start/content_block_delta/input_json_delta/message_delta usage) and mock (deterministic 24-char chunks); per-provider `stream = false` opts out to a single non-streaming call; streams without usage chunks settle budgets on the engine's conservative estimate; mid-stream errors fail the run honestly. Gateway-origin runs emit throttled `llm.delta` events (fenced on status/attempt) so the WebUI run timeline shows tokens live, coalesced into one “streamed N chunks” row per turn; other origins stay quiet, so all 18 prove invariants are unchanged.
 - Fix thread-memory composition silently skipping short exchanges (< 100 chars).
 - **Anthropic SDK / Claude Code compatibility**: `POST /v1/messages/count_tokens` returns a conservative input token estimate (string or array `system`, caller `tools` included — no run created) and `GET /v1/models/{id}` returns single model detail; scoped keys see only allowed agents on both.
-- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 24 new tests since 0.2.0 (119 total).
+- **Gateway run cancellation**: `POST /v1/gateway/runs/{run_id}/cancel` with optional `{"reason": ...}` — scoped keys can cancel runs of their allowed agents, the owner token anything; response carries `cancelled_ids` and post-cancel `run_status`; audit actor is `gateway:<key>` for scoped keys. Already-terminal runs are a 200 no-op.
+- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 25 new tests since 0.2.0 (120 total).
 
 ## [0.2.0] — 2026-12-21
 
