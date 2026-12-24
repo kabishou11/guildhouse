@@ -173,7 +173,7 @@ async def test_read_tools_run_off_the_event_loop_and_outside_write_tx(monkeypatc
 
     entered = threading.Event()
 
-    def slow_execute(tool_name, args, workspace, scope_paths):
+    def slow_execute(tool_name, args, workspace, scope_paths, deadline_s=None):
         entered.set()
         time.sleep(0.35)
         res = real_read_file(workspace, scope_paths, args.path, args.start_line, args.end_line)

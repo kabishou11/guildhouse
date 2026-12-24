@@ -251,10 +251,39 @@ an actionable error if the file stays empty. Tests: `test_token_file_race_does_n
 - **Regex scanning is time-boxed per line** (50 ms) and per search (2 s / 32 MB); pathological but sub-timeout patterns
   can still be slow, though they can no longer block the event loop or write lock.
 
+## Codex automated review (PRs #1–#24)
+
+GitHub's Codex reviewer commented on the pull requests as they landed. Every finding was re-checked against `main`;
+the 18 confirmed issues below are fixed with regression tests in `tests/test_codex_review.py` (PR #25). Two findings
+needed no change (see the last two rows).
+
+| ID | PR / site | Finding (severity) | Resolution |
+|---|---|---|---|
+| C-01 | #2 `topics.py` | Resolved topics could still receive brief/waiting updates; a failed `waiting_on` after a brief change committed anyway (P2) | Mutations on `resolved` (and `archived`) topics are rejected before any write; test asserts the brief stays at v1 |
+| C-02 | #2 `org.py` | Cycle check capped at 100 iterations; longer chains could close a cycle (P2) | Walk bounded by a visited set (agent count), not a fixed cap; test with a 102-link chain |
+| C-03 | #3 `pyproject.toml` | `hatchling>=1.25` may not support list-form `license-files` (P2) | Build requirement raised to `hatchling>=1.27` |
+| C-04 | #4 `runtime.py` | Read-tool worker threads were not bounded when the await timed out; empty-dir trees yield no files so entry limits never fire (P2) | `walk_files` carries a directory cap (20 000) and a deadline; `execute_read_tool(deadline_s)` is passed by the runtime; tests cover deadline + pass-through |
+| C-05 | #5 `api.py` | Public webhook endpoint buffered the whole body before the 64 KB check (P1) | `_read_bounded` streams the body (and checks Content-Length first); 413 before buffering; test with 70 KB |
+| C-06 | #5 `automations.py` | `last_run_at` kept the first fire's timestamp via `COALESCE` (P2) | Always assigned per occurrence; test fires twice and asserts it advances |
+| C-07 | #5 `automations.py` | One-shot GitHub triggers kept firing within a single poll batch (P2) | Loop breaks after the first successful fire; test with two new PRs in one poll |
+| C-08 | #5 `automations.py` | A poll landing after the owner disabled the trigger still applied (P2) | `apply_github_poll` returns `{"disabled": true}` without firing; test |
+| C-09 | #5 `automations.py` | `github_due` limited to the 20 oldest triggers before the due filter (P2) | Due filter moved into SQL via `json_extract(state.next_poll_at)`; test with 25 not-due + 1 due |
+| C-10 | #6 `channels.py` | Slack `thread_ts` received the internal `slack:<channel>:<ts>` id, so replies to root messages failed (P1) | Adapter parses the raw `ts` out of stored ids; test asserts `thread_ts` values |
+| C-11 | #6 `api.py` | Channel event endpoint buffered the whole body before the 256 KB check (P2) | Same `_read_bounded` cap; test with 300 KB |
+| C-12 | #7 `service.py` | Channel runs re-scanned the wrapped body, so the envelope itself raised false injection flags (P2) | Runs scan the raw inbound text from `inbox_messages`; benign channel messages now carry no flags, real injections still do |
+| C-13 | #13 `gateway.py` | A delegated child waiting for approval returned a generic 504 instead of the 409 approval envelope (P2) | `timeout_error` checks `pending_approvals` (child approvals included); test with a delegating lead |
+| C-14 | #13 `api.py` | Control characters in `thread_id` were echoed into `X-Guildhouse-Thread` (P2) | Header echo requires printable ASCII (`header_safe`); stored `origin_ref` unchanged; test with `\r` |
+| C-15 | #18 `api.py` | `Retry-After` was always 60 s instead of the remaining window (P2) | `KeyRateLimiter.retry_after` reports when the oldest hit expires; tests at unit and API level |
+| C-16 | #20 `gateway.py` | A spend allowance above the agent's charter cap became an explicit budget and was rejected by `assign` (P1) | Implicit budgets are clamped to the charter cap for both per-call ceilings and remaining lifetime allowance; test |
+| C-17 | #23 `cli.py` | Negative `gateway set` limit values silently cleared the limit (P2) | Rejected with an error (`0` still clears); CLI test |
+| C-18 | #24 `providers/base.py` | `chars / 4` fallback undercounted CJK completion tokens (P2) | Wide characters count as ~1 token each in `estimate_usage` (ASCII unchanged); test |
+| — | #1 `db.py` | “Unversioned v0.1.0 databases are rejected” | Not reproducible: v0.1.0 already stamped `PRAGMA user_version` (tag shows it), so upgrades migrate 1 → 10 |
+| — | #16 `gateway.py` | “Clamp the default budget to the charter cap” | Already fixed by PR #21 while building the Gateway page (same fix, same test) |
+
 ## Verification
 
 ```sh
 uv run ruff check src tests
-uv run pytest -q          # 61 tests after both review passes
+uv run pytest -q          # 116 tests after the Codex review pass
 uv run guild prove        # 18/18 invariants
 ```

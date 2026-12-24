@@ -34,6 +34,7 @@ MAX_LINE_CHARS = 600
 MAX_SEARCH_FILE_BYTES = 512 * 1024
 MAX_SEARCH_FILES = 4000
 MAX_LIST_FILES = 3000
+MAX_WALK_DIRS = 20000
 MAX_HITS = 50
 MAX_SEARCH_SECONDS = 2.0
 MAX_SEARCH_TOTAL_BYTES = 32 * 1024 * 1024
@@ -127,11 +128,28 @@ def _looks_binary(data: bytes) -> bool:
     return b"\x00" in data[:8192]
 
 
-def walk_files(root: str, allowed_paths: list[str], prefix: str = ".", *, limit: int = MAX_LIST_FILES) -> Iterator[tuple[str, int]]:
-    """Yield (relative posix path, size) for regular, non-symlink files in scope."""
+def walk_files(
+    root: str,
+    allowed_paths: list[str],
+    prefix: str = ".",
+    *,
+    limit: int = MAX_LIST_FILES,
+    deadline_s: float | None = None,
+) -> Iterator[tuple[str, int]]:
+    """Yield (relative posix path, size) for regular, non-symlink files in scope.
+
+    The traversal is bounded by a directory cap and an optional deadline so a worker
+    thread can never stay busy long after its caller times out (empty-directory trees
+    yield no files, so entry limits alone do not bound the walk).
+    """
     root = os.path.abspath(root)
     visited = 0
+    deadline = (time.monotonic() + deadline_s) if deadline_s is not None else None
+    walked_dirs = 0
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        walked_dirs += 1
+        if walked_dirs > MAX_WALK_DIRS or (deadline is not None and time.monotonic() > deadline):
+            raise JailError(f"filesystem traversal exceeded its budget ({MAX_WALK_DIRS} directories / {deadline_s}s); narrow the path")
         rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
         rel_dir = "." if rel_dir == "." else rel_dir
         kept_dirs: list[str] = []
@@ -173,13 +191,13 @@ def _prefix_may_contain(dir_rel: str, prefix: str) -> bool:
     return prefix.startswith(dir_rel + "/") or dir_rel.startswith(prefix + "/")
 
 
-def list_files(root: str, allowed_paths: list[str], prefix: str = ".", limit: int = 100) -> tuple[list[dict], bool]:
+def list_files(root: str, allowed_paths: list[str], prefix: str = ".", limit: int = 100, deadline_s: float | None = None) -> tuple[list[dict], bool]:
     """Return (entries, truncated) for files in scope under ``prefix``."""
     prefix = normalize_rel_path(prefix)
     if not scope_allows(allowed_paths, prefix):
         raise PolicyError(f"path '{prefix}' is outside this run's scope")
     limit = max(1, min(int(limit), 200))
-    entries = list(walk_files(root, allowed_paths, prefix=prefix, limit=MAX_LIST_FILES))
+    entries = list(walk_files(root, allowed_paths, prefix=prefix, limit=MAX_LIST_FILES, deadline_s=deadline_s))
     entries.sort(key=lambda item: item[0])
     truncated = len(entries) > limit
     entries = entries[:limit]
@@ -226,6 +244,7 @@ def search_text(
     prefix: str = ".",
     regex: bool = False,
     max_hits: int = 20,
+    deadline_s: float | None = None,
 ) -> dict:
     prefix = normalize_rel_path(prefix)
     if not scope_allows(allowed_paths, prefix):
@@ -262,7 +281,7 @@ def search_text(
     time_limited = False
     bytes_scanned = 0
     started = time.monotonic()
-    for rel, size in walk_files(root, allowed_paths, prefix=prefix, limit=MAX_SEARCH_FILES):
+    for rel, size in walk_files(root, allowed_paths, prefix=prefix, limit=MAX_SEARCH_FILES, deadline_s=deadline_s):
         if time.monotonic() - started > MAX_SEARCH_SECONDS or bytes_scanned > MAX_SEARCH_TOTAL_BYTES:
             truncated = True
             time_limited = True

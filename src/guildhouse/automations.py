@@ -381,7 +381,7 @@ class AutomationService:
                     nxt = after
                     disabled = 0
                 conn.execute(
-                    "UPDATE schedules SET next_run_at = ?, enabled = ?, last_message_id = ?, last_run_at = COALESCE(last_run_at, ?), updated_at = ? WHERE id = ?",
+                    "UPDATE schedules SET next_run_at = ?, enabled = ?, last_message_id = ?, last_run_at = ?, updated_at = ? WHERE id = ?",
                     (nxt, disabled, msg_id, scheduled if created else None, now, row["id"]),
                 )
                 if created:
@@ -594,16 +594,16 @@ class AutomationService:
     # --------------------------------------------------- GitHub poller helpers
     def github_due(self, now: str | None = None) -> list[dict[str, Any]]:
         now = now or now_iso()
+        # Filter due triggers in SQL (json_extract on state.next_poll_at) so the LIMIT
+        # cannot starve newer triggers behind 20 old, not-yet-due ones.
         rows = self.db.read().execute(
-            self._TRIGGER_SELECT + " WHERE t.enabled = 1 AND t.kind IN ('github_pull_request', 'github_workflow_run') ORDER BY t.created_at ASC LIMIT 20"
+            self._TRIGGER_SELECT
+            + " WHERE t.enabled = 1 AND t.kind IN ('github_pull_request', 'github_workflow_run')"
+            + " AND (json_extract(t.state, '$.next_poll_at') IS NULL OR json_extract(t.state, '$.next_poll_at') <= ?)"
+            + " ORDER BY t.created_at ASC LIMIT 20",
+            (now,),
         ).fetchall()
-        out = []
-        for row in rows:
-            state = jload(row["state"], {})
-            if state.get("next_poll_at") and state["next_poll_at"] > now:
-                continue
-            out.append(self._trigger_payload(row))
-        return out
+        return [self._trigger_payload(row) for row in rows]
 
     def apply_github_poll(self, trigger_id: str, events: list[dict[str, Any]], *, interval_s: int, error: str | None = None) -> dict[str, Any]:
         """Record poll results: baseline the first poll, then fire new/changed items."""
@@ -616,6 +616,9 @@ class AutomationService:
             row = conn.execute(self._TRIGGER_SELECT + " WHERE t.id = ?", (trigger_id,)).fetchone()
             if row is None:
                 return {"fired": 0, "missing": True}
+            if not row["enabled"]:
+                # The owner disabled the trigger while its poll request was in flight.
+                return {"fired": 0, "disabled": True}
             config = jload(row["config"], {})
             state = jload(row["state"], {})
             first_poll = "seen" not in state
@@ -631,6 +634,9 @@ class AutomationService:
                 result = self._fire_trigger_in_tx(conn, row, context=event["context"], occurrence_key=f"trigger:{trigger_id}:{event['occurrence']}")
                 if result["fired"]:
                     fired += 1
+                    if row["one_shot"]:
+                        # One-shot covers the whole poll batch: stop after the first fire.
+                        break
             # Bound the seen map (insertion ordered) so state cannot grow without limit.
             while len(seen) > 300:
                 seen.pop(next(iter(seen)))

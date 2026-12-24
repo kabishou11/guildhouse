@@ -49,8 +49,11 @@ class OrgService:
                     return {"id": existing["id"], "created": False}
                 raise Conflict(f"{child['name']} already reports to another agent; remove that reporting line first")
             # Cycle check: walking up from the proposed parent must never reach the child.
-            cur = parent["id"]
-            for _ in range(100):
+            # A visited set bounds the walk by the number of agents, not by a fixed cap.
+            cur: str | None = parent["id"]
+            visited: set[str] = set()
+            while cur is not None and cur not in visited:
+                visited.add(cur)
                 up = conn.execute("SELECT parent_agent_id FROM org_relations WHERE child_agent_id = ?", (cur,)).fetchone()
                 if up is None:
                     break

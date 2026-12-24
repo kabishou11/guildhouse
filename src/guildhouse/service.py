@@ -456,9 +456,16 @@ class Service:
         append_event(conn, session_id, "run.created", {"run_id": run_id, "agent": agent["name"], "agent_title": agent["title"], "kind": "root", "goal_preview": truncate(msg["body"], 160)}, run_id=run_id)
         append_audit(conn, actor, "run.created", "run", run_id, {"session_id": session_id, "agent": agent["name"], "kind": "root", "cap_usd": cap}, session_id=session_id)
         # External channel content is untrusted: surface instruction-injection flags on the run
-        # itself so the timeline/outcome show them before the agent reads anything.
+        # itself so the timeline/outcome show them before the agent reads anything. The stored
+        # message body already carries the untrusted envelope, so scan the raw inbound text from
+        # the inbox row instead (otherwise every envelope is a false role_tag_injection flag).
         if "origin" in msg.keys() and msg["origin"] == "channel":
-            channel_flags = scan_text(msg["body"])
+            raw_body = msg["body"]
+            if msg["origin_ref"]:
+                inbox = conn.execute("SELECT body FROM inbox_messages WHERE id = ?", (msg["origin_ref"],)).fetchone()
+                if inbox is not None:
+                    raw_body = inbox["body"]
+            channel_flags = scan_text(raw_body)
             if channel_flags:
                 conn.execute("UPDATE runs SET flags = ? WHERE id = ?", (jdump(channel_flags[:20]), run_id))
                 append_event(conn, session_id, "run.flag", {"run_id": run_id, "source": "channel", "flags": channel_flags[:20]}, run_id=run_id)

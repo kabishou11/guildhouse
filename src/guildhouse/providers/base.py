@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -73,6 +73,12 @@ class LLMResponse:
         )
 
 
+_CJK_RE = re.compile(
+    "[\u1100-\u115F\u2E80-\u2EFF\u3000-\u303F\u3040-\u30FF\u3130-\u318F"
+    "\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60]"
+)
+
+
 DeltaFn = Callable[[str], None]
 """Receives model text incrementally while a streaming call runs."""
 
@@ -89,16 +95,24 @@ def estimate_usage(
     engine falls back to the same conservative estimate the mock provider uses.
     """
     chars = 0
+    wide = 0
+
+    def add(text: str) -> None:
+        nonlocal chars, wide
+        chars += len(text)
+        wide += len(_CJK_RE.findall(text))
+
     for msg in messages:
-        chars += len(str(msg.get("content") or ""))
+        add(str(msg.get("content") or ""))
         for tc in msg.get("tool_calls") or []:
-            chars += len(tc.get("name", "")) + len(json.dumps(tc.get("arguments", {}), ensure_ascii=False))
-    chars += len(json.dumps(tools, ensure_ascii=False))
-    prompt_tokens = max(8, chars // 4 + 4 * len(messages) + 8)
+            add(tc.get("name", "") + json.dumps(tc.get("arguments", {}), ensure_ascii=False))
+    add(json.dumps(tools, ensure_ascii=False))
+    prompt_tokens = max(8, wide + (chars - wide) // 4 + 4 * len(messages) + 8)
     completion_chars = len(text or "")
     for tc in tool_calls:
-        completion_chars += len(tc.name) + len(json.dumps(tc.arguments, ensure_ascii=False))
-    return Usage(prompt_tokens=prompt_tokens, completion_tokens=max(1, math.ceil(completion_chars / 4)))
+        add(tc.name + json.dumps(tc.arguments, ensure_ascii=False))
+    completion_tokens = wide + (completion_chars - wide + 3) // 4
+    return Usage(prompt_tokens=prompt_tokens, completion_tokens=max(1, completion_tokens))
 
 
 class BaseProvider:

@@ -521,6 +521,18 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
     if agent_row is not None and not principal.allows_agent(agent_row["name"]):
         raise GatewayError(403, "permission_error", f"this gateway key is not allowed to call agent {agent_row['name']!r}")
     budget = req.budget_usd
+    # A key ceiling (per-call or remaining lifetime allowance) is an upper bound, not a mandate:
+    # an implicit budget is always clamped to the agent's charter cap so `assign` never rejects it.
+    charter_cap: float | None = None
+    if agent_row is not None:
+        charter_row = conn.execute(
+            "SELECT budget FROM charters WHERE agent_id = ? ORDER BY version DESC LIMIT 1", (agent_row["id"],)
+        ).fetchone()
+        if charter_row is not None:
+            try:
+                charter_cap = float(json.loads(charter_row["budget"] or "{}").get("max_cost_usd", 2.0))
+            except (TypeError, ValueError):
+                charter_cap = None
     if principal.max_budget_usd is not None:
         if budget is not None and budget > principal.max_budget_usd + 1e-9:
             raise GatewayError(
@@ -529,17 +541,6 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
                 f"budget_usd {budget} exceeds this gateway key's max_budget_usd ({principal.max_budget_usd})",
             )
         if budget is None:
-            # The key ceiling is an upper bound, not a mandate: never default above the agent's charter cap.
-            charter_cap: float | None = None
-            if agent_row is not None:
-                charter_row = conn.execute(
-                    "SELECT budget FROM charters WHERE agent_id = ? ORDER BY version DESC LIMIT 1", (agent_row["id"],)
-                ).fetchone()
-                if charter_row is not None:
-                    try:
-                        charter_cap = float(json.loads(charter_row["budget"] or "{}").get("max_cost_usd", 2.0))
-                    except (TypeError, ValueError):
-                        charter_cap = None
             budget = principal.max_budget_usd if charter_cap is None else min(principal.max_budget_usd, charter_cap)
     if principal.max_spend_usd is not None:
         spent = state.gateway_keys.spend_for_key(principal.key_id or "")
@@ -552,7 +553,10 @@ def submit(state: AppState, req: GatewayRequest, principal: GatewayPrincipal | N
                 f"(${spent:.4f} of ${principal.max_spend_usd:.4f}); raise max_spend_usd or create a new key",
             )
         # Never admit a call that could spend past the remaining key allowance.
-        budget = remaining if budget is None else min(budget, remaining)
+        if budget is None:
+            budget = remaining if charter_cap is None else min(remaining, charter_cap)
+        else:
+            budget = min(budget, remaining)
     # Scoped keys get their own thread namespace so two callers never share memory by using the same thread id.
     thread_key: str | None = None
     if req.thread_id:
@@ -710,7 +714,9 @@ def pending_error(snap: dict[str, Any]) -> GatewayError:
 
 
 def timeout_error(snap: dict[str, Any]) -> GatewayError:
-    if snap["status"] == "waiting_approval":
+    # A delegated child can be the one waiting for a human approval while the root is
+    # waiting_children/queued; the snapshot already carries the child's pending approvals.
+    if snap["status"] == "waiting_approval" or (snap.get("pending_approvals") or []):
         return pending_error(snap)
     message = (
         f"Timed out waiting for Guildhouse run {snap['run_id']} (status {snap['status']}). "
@@ -757,6 +763,11 @@ def message_response(snap: dict[str, Any], req: GatewayRequest) -> dict[str, Any
         "stop_sequence": None,
         "usage": response_usage,
     }
+
+
+def header_safe(value: str) -> bool:
+    """Header values must be printable ASCII without control characters."""
+    return bool(value) and value.isascii() and all(32 <= ord(c) <= 126 for c in value)
 
 
 def sse(event: str, data: dict[str, Any]) -> str:

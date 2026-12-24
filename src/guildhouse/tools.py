@@ -277,12 +277,12 @@ class ToolResult:
     evidence: list[dict[str, Any]] = field(default_factory=list)
 
 
-def execute_read_tool(tool_name: str, args: BaseModel, workspace: str, scope_paths: list[str]) -> ToolResult:
+def execute_read_tool(tool_name: str, args: BaseModel, workspace: str, scope_paths: list[str], deadline_s: float = 10.0) -> ToolResult:
     """Run a read-only filesystem tool. Policy/Jail errors propagate as PolicyError."""
     if tool_name == "list_files":
         a = args
         assert isinstance(a, ListFilesArgs)
-        entries, truncated = jail.list_files(workspace, scope_paths, prefix=a.path, limit=a.limit)
+        entries, truncated = jail.list_files(workspace, scope_paths, prefix=a.path, limit=a.limit, deadline_s=deadline_s)
         if not entries:
             return ToolResult(content="(no files matched)")
         lines = [f"{e['path']}\t{e['size']} B" for e in entries]
@@ -309,7 +309,7 @@ def execute_read_tool(tool_name: str, args: BaseModel, workspace: str, scope_pat
     if tool_name == "search_text":
         a = args
         assert isinstance(a, SearchTextArgs)
-        res = jail.search_text(workspace, scope_paths, a.query, prefix=a.path, regex=a.regex, max_hits=a.max_hits)
+        res = jail.search_text(workspace, scope_paths, a.query, prefix=a.path, regex=a.regex, max_hits=a.max_hits, deadline_s=deadline_s)
         header = (
             f"query={res['query']!r} hits={len(res['hits'])} files_scanned={res['files_scanned']} "
             f"skipped_sensitive_files={res['skipped_sensitive_files']} truncated={res['truncated']}"

@@ -97,6 +97,14 @@ class KeyRateLimiter:
         self._hits[key_id] = hits
         return True
 
+    def retry_after(self, key_id: str, now: float | None = None) -> float:
+        """Seconds until the oldest hit leaves the window (0 when the key is free)."""
+        now = time.monotonic() if now is None else now
+        hits = [t for t in self._hits.get(key_id, []) if now - t < self.window_s]
+        if not hits:
+            return 0.0
+        return max(0.0, self.window_s - (now - hits[0]))
+
 
 def record_gateway_call(
     conn: sqlite3.Connection,
