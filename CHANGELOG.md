@@ -30,7 +30,8 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 - **Gateway key editing**: the Gateway page gains an **Edit** form per key (agent toggles + per-call/lifetime/wait/rate limits, prefilled, validated, saved via PATCH) and the CLI gains `guild gateway set KEY --agent … [--all-agents] [--max-budget N] [--max-spend N] [--max-wait N] [--rate-limit N]` (pass `0` to clear a numeric limit); `screenshot-gateway.png` recaptured.
 - **Provider streaming + token-level timeline**: `complete_stream(on_text)` on every adapter — OpenAI Chat Completions SSE (`stream_options.include_usage`), Anthropic Messages SSE (message_start/content_block_delta/input_json_delta/message_delta usage) and mock (deterministic 24-char chunks); per-provider `stream = false` opts out to a single non-streaming call; streams without usage chunks settle budgets on the engine's conservative estimate; mid-stream errors fail the run honestly. Gateway-origin runs emit throttled `llm.delta` events (fenced on status/attempt) so the WebUI run timeline shows tokens live, coalesced into one “streamed N chunks” row per turn; other origins stay quiet, so all 18 prove invariants are unchanged.
 - Fix thread-memory composition silently skipping short exchanges (< 100 chars).
-- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 21 new tests since 0.2.0 (96 total).
+- **Anthropic SDK / Claude Code compatibility**: `POST /v1/messages/count_tokens` returns a conservative input token estimate (string or array `system`, caller `tools` included — no run created) and `GET /v1/models/{id}` returns single model detail; scoped keys see only allowed agents on both.
+- New `gateway.py`, `gateway_keys.py`, `migrations/v6.sql`–`v10.sql`, docs/gateway.md, `web/src/pages/Gateway.tsx`; 24 new tests since 0.2.0 (119 total).
 
 ## [0.2.0] — 2026-12-21
 

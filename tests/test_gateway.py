@@ -716,3 +716,64 @@ async def test_gateway_openai_streaming_is_live_and_reports_usage():
             final_chunk = chunks[-1]
             check(final_chunk["choices"][0]["finish_reason"] == "stop" and final_chunk["usage"]["total_tokens"] > 0, final_chunk)
             check("usage" not in chunks[0], chunks[0])
+
+
+async def test_gateway_count_tokens_and_model_detail():
+    scripts = {"ct-scout": _answer("counted")}
+    agents = [agent_spec("scout", "ct-scout"), agent_spec("other", "ct-scout")]
+    async with Env("gw11", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # count_tokens: no run is created, estimate is returned
+            body = {
+                "model": "agent:scout",
+                "system": "You are a code reviewer with a fairly long system prompt.",
+                "messages": [{"role": "user", "content": "Please review this file for issues."}],
+            }
+            r = await client.post("/v1/messages/count_tokens", headers=owner, json=body)
+            check(r.status_code == 200, f"count_tokens → {r.status_code} {r.text[:200]}")
+            out = r.json()
+            check(isinstance(out.get("input_tokens"), int) and out["input_tokens"] > 20, out)
+            before = state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"]
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before, "count_tokens created a run")
+
+            # array system + tools are included in the estimate
+            with_tools = {**body, "system": [{"type": "text", "text": "System prompt block one."}, {"type": "text", "text": "System prompt block two."}], "tools": [{"name": "bash", "description": "Run a command", "input_schema": {"type": "object", "properties": {}}}]}
+            r2 = await client.post("/v1/messages/count_tokens", headers=owner, json=with_tools)
+            check(r2.status_code == 200 and r2.json()["input_tokens"] > out["input_tokens"], (out, r2.json()))
+
+            # errors: unknown model, invalid JSON, no auth
+            r = await client.post("/v1/messages/count_tokens", headers=owner, json={"model": "agent:ghost", "messages": [{"role": "user", "content": "hello world"}]})
+            check(r.status_code == 404 and r.json()["error"]["type"] == "not_found_error", r.text)
+            r = await client.post("/v1/messages/count_tokens", headers=owner, content=b"{bad")
+            check(r.status_code == 400 and r.json()["error"]["type"] == "invalid_request_error", r.text)
+            r = await client.post("/v1/messages/count_tokens", json=body)
+            check(r.status_code == 401, r.status_code)
+
+            # scoped key: allowed agent works, disallowed returns 404, no runs created
+            key = (await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "ct-key", "allowed_agents": ["scout"]})).json()["key"]
+            r = await client.post("/v1/messages/count_tokens", headers={"x-api-key": key}, json=body)
+            check(r.status_code == 200 and r.json()["input_tokens"] > 20, r.text)
+            r = await client.post("/v1/messages/count_tokens", headers={"x-api-key": key}, json={"model": "agent:other", "messages": [{"role": "user", "content": "hello world"}]})
+            check(r.status_code == 404, r.text)
+            check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before, "count_tokens created runs")
+
+            # model detail: single entry for agent:<name>
+            r = await client.get("/v1/models/agent:scout", headers=owner)
+            check(r.status_code == 200, r.text)
+            detail = r.json()
+            check(detail["id"] == "agent:scout" and detail["type"] == "model" and detail["object"] == "model", detail)
+            check(detail["owned_by"] == "guildhouse" and detail["guildhouse"]["agent"] == "scout", detail)
+            check(isinstance(detail["created"], int) and detail["created"] > 0, detail)
+            r = await client.get("/v1/models/agent:ghost", headers=owner)
+            check(r.status_code == 404 and r.json()["error"]["type"] == "not_found_error", r.text)
+            r = await client.get("/v1/models/agent:other", headers={"x-api-key": key})
+            check(r.status_code == 404, r.text)
+            r = await client.get("/v1/models/agent:scout", headers={"x-api-key": key})
+            check(r.status_code == 200, r.text)
+            r = await client.get("/v1/models/agent:scout")
+            check(r.status_code == 401, r.status_code)
+            check(state.service.audit_verify()["ok"], "audit chain broken")

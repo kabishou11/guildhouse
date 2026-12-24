@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from .audit import append_audit
+from .budget import estimate_prompt_tokens
 from .gateway_keys import record_gateway_call
 from .service import BadRequest, Conflict, NotFound, ServiceError
 from .untrusted import wrap_untrusted
@@ -956,6 +957,44 @@ def _unix_created(ts: str) -> int:
         return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp())
     except (AttributeError, TypeError, ValueError):
         return 0
+
+
+def count_tokens(state: AppState, req: GatewayRequest, payload: dict[str, Any]) -> dict[str, int]:
+    """Conservative input token estimate for a Messages request (Anthropic count_tokens shape)."""
+    messages = payload.get("messages") or []
+    tools = payload.get("tools") or []
+    system = payload.get("system")
+    flat: list[dict[str, Any]] = list(messages)
+    if isinstance(system, str) and system.strip():
+        flat = [{"role": "system", "content": system}, *flat]
+    elif isinstance(system, list):
+        text = "\n".join(
+            str(b.get("text", "")) for b in system if isinstance(b, dict) and b.get("type") == "text"
+        )
+        if text.strip():
+            flat = [{"role": "system", "content": text}, *flat]
+    estimate = estimate_prompt_tokens(flat, tools if isinstance(tools, list) else [])
+    return {"input_tokens": int(estimate)}
+
+
+def model_detail(state: AppState, model_id: str, principal: GatewayPrincipal | None = None) -> dict[str, Any] | None:
+    """Single Anthropic/OpenAI model entry for `agent:<name>`, or None when unknown/not allowed."""
+    name = model_id[len("agent:"):] if model_id.startswith("agent:") else model_id
+    row = state.db.fetchone("SELECT a.name, a.title, a.status, a.created_at FROM agents a WHERE a.name = ? OR a.id = ?", (name, name))
+    if row is None:
+        return None
+    if principal is not None and not principal.is_owner and principal.allowed_agents and row["name"] not in principal.allowed_agents:
+        return None
+    return {
+        "type": "model",
+        "object": "model",
+        "id": f"agent:{row['name']}",
+        "created": _unix_created(row["created_at"]),
+        "created_at": row["created_at"],
+        "owned_by": "guildhouse",
+        "display_name": f"{row['name']} — {row['title']}" if row["title"] else row["name"],
+        "guildhouse": {"agent": row["name"], "title": row["title"], "status": row["status"]},
+    }
 
 
 def models_payload(state: AppState, principal: GatewayPrincipal | None = None) -> dict[str, Any]:

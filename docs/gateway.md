@@ -6,10 +6,12 @@ harness (Claude Code, Codex, Cursor, a script, another agent). Any Anthropic-Mes
 OpenAI-Chat-Completions-compatible client can call one as if it were a model:
 
 ```text
-POST /v1/messages          model = "agent:<name>"   → durable message + root run → Anthropic message
-POST /v1/chat/completions model = "agent:<name>"   → the same, in OpenAI chat.completion shape
-GET  /v1/models                                    → the agents (Anthropic + OpenAI model shapes)
-GET  /v1/gateway/runs/{run_id}                     → structured status / result for polling
+POST /v1/messages             model = "agent:<name>"  → durable message + root run → Anthropic message
+POST /v1/messages/count_tokens model = "agent:<name>" → conservative input token estimate (no run)
+POST /v1/chat/completions    model = "agent:<name>"   → the same, in OpenAI chat.completion shape
+GET  /v1/models                                     → the agents (Anthropic + OpenAI model shapes)
+GET  /v1/models/{id}                                → single model detail (scoped keys see allowed agents)
+GET  /v1/gateway/runs/{run_id}                      → structured status / result for polling
 ```
 
 The request goes through the exact same path as `POST /api/v1/agents/{ref}/assign`: charter validation, tree
@@ -173,6 +175,11 @@ table below; waiting-approval and timeout errors also carry `run_id`, `session_i
 the error object, and `X-Guildhouse-Run-Id` headers. While an OpenAI stream waits for a human approval, it stays
 open until the wait deadline (pings as comments) and then ends with one `data: {"error": …}` line and
 `data: [DONE]`.
+
+`POST /v1/messages/count_tokens` (Anthropic SDK / Claude Code pre-flight) returns `{"input_tokens": N}` using the
+engine's conservative estimator — string or array `system` and caller `tools` are included, no run is created, and
+scoped keys can only count for their allowed agents. `GET /v1/models/{id}` returns a single model entry (same shape
+as the list) for `agent:<name>`, honouring the key's allowlist.
 
 `GET /v1/models` returns a combined shape usable by both SDKs: `object: "list"` plus Anthropic-style
 `first_id` / `last_id` / `has_more`, and each entry carries `type: "model"` (Anthropic) as well as
