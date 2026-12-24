@@ -137,7 +137,7 @@ $ uv run guild prove
 ```
 
 每个场景都会起一个一次性临时实例，用脚本化 mock Agent 走真实的 SQLite / HTTP / 运行时代码，端到端验证一条性质。
-`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 88 个 pytest 用例覆盖单元逻辑、
+`--json` 可直接进 CI。原始输出见 [docs/evidence/prove.txt](docs/evidence/prove.txt)。另有 96 个 pytest 用例覆盖单元逻辑、
 模型适配器、故障注入、真实服务器 SSE、CLI 与 MCP。两轮对抗式代码审查共发现 25 项问题，其中 24 项已修复并有回归测试，1 项为已文档化的平台限制（仅 POSIX），见 [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)。
 
 ---
@@ -228,8 +228,8 @@ input_per_mtok = 3.00
 output_per_mtok = 15.00
 ```
 
-然后把宪章的 `model` 改成 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-5`。v0.2 适配器是
-非流式请求/响应；调用失败或未定价会以 `provider_error` 结束 run（不盲目重试）。预算预留使用保守 token 估算，
+然后把宪章的 `model` 改成 `openai/gpt-4.1-mini` 或 `anthropic/claude-sonnet-4-5`。适配器走 SSE 流式
+（可用 `stream = false` 按需关闭）；调用失败或未定价会以 `provider_error` 结束 run（不盲目重试）。预算预留使用保守 token 估算，
 实测超预留会拉起停树标志。详见 [docs/providers.md](docs/providers.md)。
 
 ---
@@ -314,7 +314,7 @@ Provider 流式输出、飞书加密事件、原生 Parall 适配、Telegram、�
 入站网关、导入 Codex/Claude thread 历史，以及正式上 PyPI。
 
 **接下来大致按此顺序：**
-1. Provider 流式输出与 token 级时间线；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
+1. 网关 SSE 逐 token 输出（Provider 与 run 时间线已支持实时 `llm.delta` 事件）；更完整的 Anthropic 兼容入站，方便编码 CLI 直连。
 2. 可选开启的沙箱写工具（`worktree` 隔离、命令白名单）与带 SSRF 防护的外发白名单。
 3. 运维打磨：备份恢复演练、事件保留/压缩、OTel GenAI span、Helm chart、正式上 PyPI。
 

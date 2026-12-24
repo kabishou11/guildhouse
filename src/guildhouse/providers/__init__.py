@@ -4,13 +4,14 @@ from typing import Any
 
 from ..config import Config, ModelPricing
 from .anthropic import AnthropicProvider
-from .base import BaseProvider, LLMResponse, ProviderError, ToolCall, Usage
+from .base import BaseProvider, DeltaFn, LLMResponse, ProviderError, ToolCall, Usage
 from .mock import MockProvider, MockTurn, ScriptFn
 from .openai import OpenAIProvider
 
 __all__ = [
     "ProviderRouter",
     "ProviderError",
+    "DeltaFn",
     "LLMResponse",
     "ToolCall",
     "Usage",
@@ -82,6 +83,28 @@ class ProviderRouter:
         if self.config.pricing_for(model) is None:
             raise ProviderError(f"refusing to call unpriced model {model!r}")
         return await self._provider_for(provider_name).complete(model_id, messages, tools, max_output_tokens)
+
+    async def complete_stream(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_output_tokens: int,
+        on_text: DeltaFn,
+    ) -> LLMResponse:
+        """Streaming call. Mock always streams; real providers stream unless `stream = false`."""
+        provider_name, model_id = model.split("/", 1)
+        if provider_name == "mock":
+            return await self.mock.complete_stream(model, messages, tools, max_output_tokens, on_text)
+        if self.config.pricing_for(model) is None:
+            raise ProviderError(f"refusing to call unpriced model {model!r}")
+        pc = self.config.providers.get(provider_name)
+        if pc is not None and not pc.stream:
+            response = await self._provider_for(provider_name).complete(model_id, messages, tools, max_output_tokens)
+            if response.text:
+                on_text(response.text)
+            return response
+        return await self._provider_for(provider_name).complete_stream(model_id, messages, tools, max_output_tokens, on_text)
 
     async def aclose(self) -> None:
         for provider in self._providers.values():

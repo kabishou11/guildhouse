@@ -33,6 +33,7 @@ port = 8787
 # base_url = "https://api.anthropic.com"
 # api_key_env = "ANTHROPIC_API_KEY"
 # timeout_s = 120
+# stream = false          # opt out of SSE streaming if an endpoint misbehaves
 #
 # [pricing."openai/gpt-4.1-mini"]
 # input_per_mtok = 0.40
@@ -53,6 +54,7 @@ class ProviderConfig:
     api_key_env: str
     timeout_s: float = 120.0
     api_version: str = "2023-06-01"
+    stream: bool = True
 
 
 @dataclass
@@ -148,6 +150,7 @@ def _parse_config(data_dir: Path, raw: dict[str, Any]) -> Config:
             api_key_env=str(p.get("api_key_env", default_env)),
             timeout_s=float(p.get("timeout_s", 120.0)),
             api_version=str(p.get("api_version", "2023-06-01")),
+            stream=bool(p.get("stream", True)),
         )
     for model, p in (raw.get("pricing", {}) or {}).items():
         try:

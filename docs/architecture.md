@@ -42,14 +42,14 @@ flowchart LR
 | `budget.py` / `ledger.py` | Reservation/settlement math, child reports, ambiguous-call accounting |
 | `policy.py` / `jail.py` | Charter & brief validation, scopes, sensitive paths; `O_NOFOLLOW` workspace jail and search |
 | `untrusted.py` | Nonce-tagged envelopes, tag escaping, injection flag scanner |
-| `providers/` | Normalized messages, OpenAI-compatible and Anthropic adapters, deterministic mock scripts |
+| `providers/` | Normalized messages, OpenAI-compatible and Anthropic adapters (SSE streaming + non-streaming, `stream=false` opt-out), deterministic mock scripts (chunked streaming) |
 | `org.py` / `topics.py` | Reporting lines, collaboration groups; versioned Topics with optimistic brief updates and agent-tool permissions |
 | `automations.py` | Cron math, idempotent occurrence messages, schedules & triggers CRUD, HMAC webhook verification, condition/template engine, GitHub payload filtering and poll bookkeeping |
 | `channels.py` | Channel connections, addresses, candidates, memberships; provider adapters (mock, signed webhook, Slack Events/chat.postMessage, Feishu events/IM); inbox ingest pipeline; outbox lease/retry worker; final-answer handoff |
 | `tools.py` | Tool JSON schemas, argument validation, read-only execution, evidence extraction (incl. `topic_update` args) |
 | `gateway_keys.py` | Scoped gateway API keys (`ghk_…`): SHA-256 hash storage, allowed-agent / per-call budget / cumulative spend / wait / rate limits, call counter + spend, gateway call log, enable/pause/revoke, `last_used_at`, `gateway_key.*` audit entries |
 | `gateway.py` | Model-shaped ingress: Anthropic Messages (`POST /v1/messages`) and OpenAI Chat Completions (`POST /v1/chat/completions`), `GET /v1/models`, `GET /v1/gateway/runs/{id}`: message flattening, gateway-origin durable assignment, thread memory injection, wait/approval polling, error envelopes and SSE response shaping |
-| `events.py` / `audit.py` | Gap-free event allocation/formatting; hash-chained audit append/verify/export |
+| `events.py` / `audit.py` | Gap-free event allocation/formatting (incl. `llm.delta` model-stream chunks for gateway-origin runs); hash-chained audit append/verify/export |
 | `api.py` / `security.py` | REST + SSE + `/v1` gateway ingress (Bearer or `x-api-key` owner token), auth, Origin enforcement, headers, rate limiter |
 | `cli.py` / `mcp_server.py` | Typer CLI (`agent`, `team`, `topic`, `schedule`, `trigger`, `run`, `approvals`, `msg`, `audit`, `search`, `usage`); MCP stdio server (optional extra) |
 | `demo.py` / `prove.py` | Seeded offline demo; 18 invariant scenarios |

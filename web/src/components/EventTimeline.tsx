@@ -75,15 +75,52 @@ export default function EventTimeline({
   const artifactById = new Map(artifacts.map((a) => [a.id, a]))
   const agentOf = (runId?: string | null) => (runId && runById.get(runId)?.agent_name) || 'agent'
 
+  // Coalesce raw model-stream chunks (llm.delta) into one row per streamed turn.
+  type Row = { kind: 'event'; ev: RunEvent } | { kind: 'stream'; text: string; chunks: number; seq: number; ts: string; runId: string | null }
+  const rows: Row[] = []
+  for (const ev of events) {
+    const p = ev.payload || {}
+    if (ev.type === 'llm.delta') {
+      const runId = (ev.run_id || p.run_id || null) as string | null
+      const prev = rows[rows.length - 1]
+      if (prev && prev.kind === 'stream' && prev.runId === runId) {
+        prev.text += String(p.text || '')
+        prev.chunks += 1
+        prev.seq = ev.session_seq
+        prev.ts = ev.ts
+      } else {
+        rows.push({ kind: 'stream', text: String(p.text || ''), chunks: 1, seq: ev.session_seq, ts: ev.ts, runId })
+      }
+    } else {
+      rows.push({ kind: 'event', ev })
+    }
+  }
+
   if (!events.length) {
     return <div className="py-6 text-center text-[12.5px] text-muted">No events yet. The timeline fills in as the run progresses.</div>
   }
 
   return (
     <div>
-      {events.map((ev, idx) => {
+      {rows.map((row, idx) => {
+        if (row.kind === 'stream') {
+          return (
+            <Shell key={`stream-${row.seq}`} icon={<CircleDot size={12} />} color="#2b5a86" seq={row.seq} ts={row.ts} last={idx === rows.length - 1}>
+              <div className={line}>
+                <span className="font-medium text-ink">{agentOf(row.runId)}</span> streamed{' '}
+                <span className="font-mono text-[10.5px] text-faint">{row.chunks} chunks</span>
+                {row.text ? (
+                  <div className="scroll-thin mt-1 max-h-20 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-paper-deep/40 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-ink-soft">
+                    {row.text}
+                  </div>
+                ) : null}
+              </div>
+            </Shell>
+          )
+        }
+        const ev = row.ev
         const p = ev.payload || {}
-        const last = idx === events.length - 1
+        const last = idx === rows.length - 1
         const agent = agentOf(ev.run_id || p.run_id)
         const key = ev.session_seq
         const shell = (icon: ReactNode, color: string, body: ReactNode) => (

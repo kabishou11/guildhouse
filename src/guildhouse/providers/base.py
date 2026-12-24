@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,6 +73,34 @@ class LLMResponse:
         )
 
 
+DeltaFn = Callable[[str], None]
+"""Receives model text incrementally while a streaming call runs."""
+
+
+def estimate_usage(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    text: str,
+    tool_calls: list[ToolCall],
+) -> Usage:
+    """Character-based fallback for streams that do not report usage.
+
+    Budgets must stay enforceable even when an endpoint omits usage chunks, so the
+    engine falls back to the same conservative estimate the mock provider uses.
+    """
+    chars = 0
+    for msg in messages:
+        chars += len(str(msg.get("content") or ""))
+        for tc in msg.get("tool_calls") or []:
+            chars += len(tc.get("name", "")) + len(json.dumps(tc.get("arguments", {}), ensure_ascii=False))
+    chars += len(json.dumps(tools, ensure_ascii=False))
+    prompt_tokens = max(8, chars // 4 + 4 * len(messages) + 8)
+    completion_chars = len(text or "")
+    for tc in tool_calls:
+        completion_chars += len(tc.name) + len(json.dumps(tc.arguments, ensure_ascii=False))
+    return Usage(prompt_tokens=prompt_tokens, completion_tokens=max(1, math.ceil(completion_chars / 4)))
+
+
 class BaseProvider:
     async def complete(
         self,
@@ -79,6 +110,20 @@ class BaseProvider:
         max_output_tokens: int,
     ) -> LLMResponse:  # pragma: no cover - interface
         raise NotImplementedError
+
+    async def complete_stream(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_output_tokens: int,
+        on_text: DeltaFn,
+    ) -> LLMResponse:
+        """Streaming variant. The default falls back to one non-streaming call."""
+        response = await self.complete(model, messages, tools, max_output_tokens)
+        if response.text:
+            on_text(response.text)
+        return response
 
     async def aclose(self) -> None:
         return None
