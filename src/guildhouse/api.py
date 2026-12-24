@@ -762,6 +762,42 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             raise OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra, headers={**base_headers, **err.headers})
         return JSONResponse(gateway_mod.openai_completion(snap, req), headers=base_headers)
 
+    @app.post("/v1/messages/count_tokens")
+    async def gateway_count_tokens(request: Request):
+        """Anthropic count_tokens: conservative input estimate, no run created."""
+        principal = require_gateway_auth(request)
+        raw = await request.body()
+        if len(raw) > gateway_mod.MAX_GATEWAY_BODY:
+            raise GatewayError(413, "request_too_large", f"request body exceeds {gateway_mod.MAX_GATEWAY_BODY} bytes")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GatewayError(400, "invalid_request_error", "request body must be valid JSON") from exc
+        try:
+            req = gateway_mod.parse_request(
+                payload,
+                thread_header=request.headers.get("x-guildhouse-thread"),
+                caller_header=request.headers.get("x-guildhouse-caller"),
+            )
+            _detail = gateway_mod.model_detail(state, req.model, principal)
+            if _detail is None:
+                raise GatewayError(404, "not_found_error", f"model {req.model!r} not found or not allowed for this key")
+            return gateway_mod.count_tokens(state, req, payload)
+        except GatewayError as exc:
+            if exc.status_code in (400, 404):
+                raise
+            raise GatewayError(400, "invalid_request_error", exc.message, extra=exc.extra) from exc
+
+    @app.get("/v1/models/{model_id}")
+    async def gateway_model_detail(model_id: str, request: Request):
+        """Single model detail (Anthropic + OpenAI shape)."""
+        principal = require_gateway_auth(request)
+        detail = gateway_mod.model_detail(state, model_id, principal)
+        if detail is None:
+            error_cls = OpenAIError if model_id.startswith("gpt") else GatewayError
+            raise error_cls(404, "not_found_error", f"model {model_id!r} not found or not allowed for this key")
+        return detail
+
     @app.get("/v1/gateway/runs/{run_id}")
     async def gateway_run(run_id: str, request: Request):
         principal = require_gateway_auth(request)
