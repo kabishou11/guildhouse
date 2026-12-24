@@ -144,7 +144,7 @@ $ uv run guild prove
 
 Each scenario boots a throwaway Guildhouse instance with scripted mock agents, drives real SQLite/HTTP/runtime code,
 and asserts one property end to end. `--json` is CI-friendly. Raw output: [docs/evidence/prove.txt](docs/evidence/prove.txt).
-The pytest suite (88 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
+The pytest suite (96 tests) adds unit, adapter, fault-injection, live-server SSE, CLI, MCP and gateway coverage. Two adversarial review passes identified 25 findings; 24 were fixed with regression tests and 1 is a documented portability limitation (POSIX-only) — see [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md).
 
 ---
 
@@ -236,8 +236,8 @@ input_per_mtok = 3.00
 output_per_mtok = 15.00
 ```
 
-Then set a charter's `model` to `openai/gpt-4.1-mini` or `anthropic/claude-sonnet-4-5`. The v0.2 adapters are
-non-streaming request/response; failed or unpriced calls fail the run with `provider_error` (no blind retries).
+Then set a charter's `model` to `openai/gpt-4.1-mini` or `anthropic/claude-sonnet-4-5`. The adapters stream over SSE
+(with a `stream = false` opt-out); failed or unpriced calls fail the run with `provider_error` (no blind retries).
 Token counts for budget reservation are conservative estimates; overage flips the tree stop flag. See
 [docs/providers.md](docs/providers.md).
 
@@ -339,7 +339,7 @@ a native Parall adapter, Telegram, an Anthropic `/v1/messages` ingress gateway f
 importing Codex/Claude thread history, and a PyPI release.
 
 **Next, roughly in order:**
-1. Provider streaming + token-level timeline; richer Anthropic-compatible ingress for coding CLIs.
+1. Token-by-token gateway SSE (providers and the run timeline already stream live `llm.delta` events); richer Anthropic-compatible ingress for coding CLIs.
 2. Sandboxed, opt-in write tools (`worktree` isolation, command allowlists) and an egress allowlist with SSRF-safe fetch.
 3. Operational polish: backup/restore drills, retention/compaction for events, OTel GenAI spans, Helm chart, PyPI release.
 

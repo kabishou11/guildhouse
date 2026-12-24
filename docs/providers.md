@@ -60,7 +60,15 @@ Internal messages are normalized (`system`, `user`, `assistant` with `tool_calls
 - **OpenAI-compatible**: assistant tool calls become `tool_calls[].function` with JSON-string arguments; tool results become `role: "tool"`. `max_tokens` is set from the charter's `max_output_tokens`. Usage reads `prompt_tokens`, `completion_tokens` and `prompt_tokens_details.cached_tokens` (or `prompt_cache_hit_tokens`).
 - **Anthropic**: system messages are joined into `system`; assistant tool calls become `tool_use` blocks; consecutive tool results are merged into one `user` message of `tool_result` blocks (with `is_error`). Tools use `input_schema`. Usage reads `input_tokens`, `output_tokens`, `cache_read_input_tokens`.
 
-Adapters are **non-streaming** in v0.2. `mock` records every request it receives in memory for tests and `prove`.
+Adapters stream (SSE) by default: OpenAI Chat Completions (`stream_options.include_usage`), Anthropic Messages
+(`message_start`/`message_delta` usage) and the mock provider (deterministic 24-char chunks). `guildhouse.toml` can
+opt a provider out with `stream = false`, which falls back to one non-streaming request plus a single text callback.
+`mock` records every request it receives in memory for tests and `prove`.
+
+Streams that report usage settle budgets on the provider's exact tokens. If an endpoint omits usage chunks, the
+engine falls back to its conservative character-based estimate so budgets stay enforceable; the usage ledger row
+still comes from the adapter's reported numbers. Failures mid-stream (HTTP errors, invalid chunks, Anthropic
+`error` events) raise `ProviderError` and fail the run honestly — no blind retries.
 
 ## Errors, timeouts and retries
 

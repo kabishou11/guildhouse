@@ -762,11 +762,48 @@ class Runtime:
 
         self._failpoint("after_llm_prepare")
 
+        # Gateway-originated runs stream model text into the event log (llm.delta) so the
+        # WebUI run timeline shows tokens as they arrive; other origins stay quiet.
+        origin_row = (
+            conn.execute("SELECT origin FROM messages WHERE id = ?", (run["message_id"],)).fetchone() if run["message_id"] else None
+        )
+        emit_deltas = bool(origin_row is not None and origin_row["origin"] == "gateway")
+        delta_buf: list[str] = []
+        delta_size = 0
+        delta_last = time.monotonic()
+
+        def flush_deltas() -> None:
+            nonlocal delta_size, delta_last
+            if not emit_deltas or not delta_buf:
+                return
+            chunk = "".join(delta_buf)
+            delta_buf.clear()
+            delta_size = 0
+            delta_last = time.monotonic()
+            try:
+                with self.db.write() as wc:
+                    fence = wc.execute("SELECT status, attempt FROM runs WHERE id = ?", (run_id,)).fetchone()
+                    if fence is None or fence["status"] != "running" or int(fence["attempt"]) != attempt:
+                        return
+                    append_event(wc, session["id"], "llm.delta", {"run_id": run_id, "call_id": call_id, "text": chunk}, run_id=run_id)
+            except Exception:  # pragma: no cover - deltas must never break a model call
+                log.exception("llm.delta event write failed for run %s", run_id)
+
+        def on_text(piece: str) -> None:
+            nonlocal delta_size, delta_last
+            if not emit_deltas or not piece:
+                return
+            delta_buf.append(piece)
+            delta_size += len(piece)
+            if delta_size >= 48 or time.monotonic() - delta_last >= 0.15:
+                flush_deltas()
+
         try:
-            response = await self.router.complete(model, messages_for_call, tools_schema, max_out)
+            response = await self.router.complete_stream(model, messages_for_call, tools_schema, max_out, on_text)
         except asyncio.CancelledError:
             raise
         except ProviderError as exc:
+            flush_deltas()
             with self.db.write() as wc:
                 r2 = dict(wc.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone())
                 call = wc.execute("SELECT * FROM llm_calls WHERE id = ?", (call_id,)).fetchone()
@@ -780,6 +817,7 @@ class Runtime:
                         self._finalize_tx(wc, r2, attempt, status="failed", reason="provider_error", summary=None, error=str(exc)[:500], checkpoint=checkpoint, active_ms=active_base + elapsed_ms())
             return True
         except Exception as exc:  # unexpected adapter bug: fail honestly, never retry blindly
+            flush_deltas()
             with self.db.write() as wc:
                 r2 = dict(wc.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone())
                 call = wc.execute("SELECT * FROM llm_calls WHERE id = ?", (call_id,)).fetchone()
@@ -792,6 +830,7 @@ class Runtime:
                     self._finalize_tx(wc, r2, attempt, status="failed", reason="provider_error", summary=None, error=f"{exc.__class__.__name__}: {exc}"[:500], checkpoint=checkpoint, active_ms=active_base + elapsed_ms())
             return True
 
+        flush_deltas()
         self._failpoint("after_provider_response")
 
         normalize_tool_call_ids(response.tool_calls, call_index)

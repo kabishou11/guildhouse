@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
-import json
-import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .base import BaseProvider, LLMResponse, ProviderError, ToolCall, Usage
+from .base import BaseProvider, DeltaFn, LLMResponse, ProviderError, ToolCall, estimate_usage
 
 
 @dataclass
@@ -18,16 +17,6 @@ class MockTurn:
 
 
 ScriptFn = Callable[[list[dict[str, Any]], list[str]], MockTurn | Awaitable[MockTurn]]
-
-
-def _estimate_prompt_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int:
-    chars = 0
-    for msg in messages:
-        chars += len(str(msg.get("content") or ""))
-        for tc in msg.get("tool_calls") or []:
-            chars += len(tc.get("name", "")) + len(json.dumps(tc.get("arguments", {}), ensure_ascii=False))
-    chars += len(json.dumps(tools, ensure_ascii=False))
-    return max(8, chars // 4 + 4 * len(messages) + 8)
 
 
 class MockProvider(BaseProvider):
@@ -42,7 +31,7 @@ class MockProvider(BaseProvider):
         self.scripts: dict[str, ScriptFn] = dict(scripts or {})
         self.calls: list[dict[str, Any]] = []
 
-    async def complete(
+    async def _respond(
         self,
         model: str,
         messages: list[dict[str, Any]],
@@ -67,21 +56,39 @@ class MockProvider(BaseProvider):
             result = await result
         if not isinstance(result, MockTurn):
             raise ProviderError(f"mock script {script_name!r} returned an unsupported value")
-        completion_chars = len(result.text)
         calls: list[ToolCall] = []
         for name, args in result.tool_calls:
             if not isinstance(args, dict):
                 raise ProviderError("mock tool arguments must be a dict")
-            completion_chars += len(name) + len(json.dumps(args, ensure_ascii=False))
             calls.append(ToolCall(name=name, arguments=args, id=None))
-        usage = Usage(
-            prompt_tokens=_estimate_prompt_tokens(messages, tools),
-            completion_tokens=max(1, math.ceil(completion_chars / 4)),
-            cache_read_tokens=0,
-        )
+        usage = estimate_usage(messages, tools, result.text, calls)
         return LLMResponse(
             text=result.text,
             tool_calls=calls,
             usage=usage,
             stop_reason="tool_calls" if calls else "stop",
         )
+
+    async def complete(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_output_tokens: int,
+    ) -> LLMResponse:
+        return await self._respond(model, messages, tools, max_output_tokens)
+
+    async def complete_stream(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_output_tokens: int,
+        on_text: DeltaFn,
+    ) -> LLMResponse:
+        """Deterministic streaming: the scripted answer arrives in small chunks."""
+        response = await self._respond(model, messages, tools, max_output_tokens)
+        for i in range(0, len(response.text), 24):
+            on_text(response.text[i : i + 24])
+            await asyncio.sleep(0)
+        return response

@@ -205,8 +205,9 @@ Non-streaming success (`200`):
 
 ### Streaming (`stream: true`)
 
-`Content-Type: text/event-stream`. Guildhouse's provider adapters are non-streaming, so the gateway streams the
-final answer once the run finishes (not token-by-token). Event sequence:
+`Content-Type: text/event-stream`. The gateway SSE itself still delivers the final answer once the run finishes;
+while the run executes, its model text streams into the session event log (`llm.delta`) and the WebUI run timeline
+shows it live. Event sequence:
 
 ```text
 event: ping                (while the run is queued / running / waiting, every 10 s)
@@ -358,7 +359,9 @@ instead.
 - **Bounded transcript memory, not semantic memory.** `thread_id` keeps the last few exchanges (untrusted-wrapped);
   it is not a vector store or shared team memory. For durable structured state across agents, use Topics
   (`topic_update`).
-- **Not token-by-token streaming.** Provider adapters are non-streaming; SSE events arrive after the run finishes.
+- **Gateway SSE is not yet token-by-token.** Providers stream and gateway-origin runs emit live `llm.delta` events
+  (coalesced in the run timeline as “streamed N chunks”), but `POST /v1/messages` and `/v1/chat/completions` still
+  send the final answer after the run finishes.
 - **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget/spend/wait
   ceilings, a per-key request rate (in-process, resets on restart) and isolated thread namespaces, and the Gateway page
   / call log report per-key calls and spend — but there is no billing-grade per-model breakdown, no per-key

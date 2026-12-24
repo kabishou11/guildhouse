@@ -565,3 +565,38 @@ async def test_gateway_thread_memory_admin_list_filters_and_forget():
             rr = await client.delete("/api/v1/gateway/threads/gwt_missing", headers=owner)
             check(rr.status_code == 404 and rr.json()["error"]["code"] == "not_found", rr.text)
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_run_streams_llm_delta_events():
+    streamed = "Token stream sentence number one. Token stream sentence number two."
+
+    def scout(messages, tools):
+        return final(streamed)
+
+    async with Env("gw8", {"gw-stream": scout}, [agent_spec("scout", "gw-stream")], BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post(
+                "/v1/messages",
+                headers=owner,
+                json={"model": "agent:scout", "messages": [{"role": "user", "content": "Stream the answer tokens please."}]},
+            )
+            check(r.status_code == 200 and r.json()["content"][0]["text"] == streamed, r.text)
+            run_id = r.headers["x-guildhouse-run-id"]
+            detail = await wait_run(state, run_id)
+            deltas = [e for e in detail["events"] if e["type"] == "llm.delta"]
+            check(len(deltas) >= 2, f"expected throttled chunks, got {len(deltas)}")
+            check("".join(e["payload"]["text"] for e in deltas) == streamed, [e["payload"]["text"] for e in deltas])
+            check(all(e["payload"]["call_id"].startswith("llc_") and e["run_id"] == run_id for e in deltas), deltas[0])
+            seqs = [e["session_seq"] for e in detail["events"]]
+            check(seqs == list(range(seqs[0], seqs[0] + len(seqs))), f"event sequence not gap-free: {seqs}")
+
+            # ordinary owner assignments stay quiet: no delta events
+            out = state.service.assign("scout", "Owner assignment must not stream deltas into the log.")
+            state.wake()
+            detail2 = await wait_run(state, out["run_id"])
+            check(not any(e["type"] == "llm.delta" for e in detail2["events"]), "non-gateway run emitted llm.delta")
+            check(state.service.audit_verify()["ok"], "audit chain broken")
