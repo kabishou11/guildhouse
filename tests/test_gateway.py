@@ -777,3 +777,62 @@ async def test_gateway_count_tokens_and_model_detail():
             r = await client.get("/v1/models/agent:scout")
             check(r.status_code == 401, r.status_code)
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_run_cancel_scoping_and_semantics():
+    def slow(messages, tools):
+        return final("done quickly")
+
+    def other(messages, tools):
+        return final("other agent done")
+
+    scripts = {"gc-slow": slow, "gc-other": other}
+    agents = [agent_spec("scout", "gc-slow"), agent_spec("other", "gc-other")]
+    async with Env("gw12", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            key = (await client.post("/api/v1/gateway/keys", headers=owner, json={"name": "cancel-key", "allowed_agents": ["scout"]})).json()["key"]
+            hdr = {"x-api-key": key}
+
+            # create a run via the gateway, then cancel it through the gateway with the same key
+            r = await client.post("/v1/messages", headers=hdr, json={"model": "agent:scout", "messages": [{"role": "user", "content": "Run something that can be cancelled."}], "metadata": {"guildhouse": {"wait_seconds": 0}}})
+            check(r.status_code in (200, 504), f"{r.status_code} {r.text[:200]}")
+            run_id = r.headers["x-guildhouse-run-id"]
+            r2 = await client.post(f"/v1/gateway/runs/{run_id}/cancel", headers=hdr, json={"reason": "harness aborted"})
+            check(r2.status_code == 200, f"cancel → {r2.status_code} {r2.text[:200]}")
+            body = r2.json()
+            check("run_id" in body and "cancelled_ids" in body, body)
+            detail = state.db.fetchone("SELECT status, termination_reason FROM runs WHERE id = ?", (run_id,))
+            check(detail["status"] in ("cancelled", "completed"), f"post-cancel status {detail['status']}")
+
+            # cancelling an already-terminal run is a no-op (200, empty cancelled_ids)
+            r3 = await client.post(f"/v1/gateway/runs/{run_id}/cancel", headers=hdr)
+            check(r3.status_code == 200 and r3.json()["cancelled_ids"] == [], r3.text)
+
+            # scoped key cannot cancel another agent's run
+            r4 = await client.post("/v1/messages", headers=owner, json={"model": "agent:other", "messages": [{"role": "user", "content": "Owner starts a run on the other agent."}], "metadata": {"guildhouse": {"wait_seconds": 0}}})
+            other_run = r4.headers["x-guildhouse-run-id"]
+            r5 = await client.post(f"/v1/gateway/runs/{other_run}/cancel", headers=hdr)
+            check(r5.status_code == 403 and r5.json()["error"]["type"] == "permission_error", f"{r5.status_code} {r5.text[:200]}")
+
+            # owner can cancel any run
+            r6 = await client.post(f"/v1/gateway/runs/{other_run}/cancel", headers=owner, json={"reason": "owner cleanup"})
+            check(r6.status_code == 200, r6.text)
+            detail = state.db.fetchone("SELECT status FROM runs WHERE id = ?", (other_run,))
+            check(detail["status"] in ("cancelled", "completed"), detail["status"])
+
+            # unknown run → 404
+            r7 = await client.post("/v1/gateway/runs/run_missing/cancel", headers=hdr)
+            check(r7.status_code == 404, r7.status_code)
+            # no auth → 401
+            r8 = await client.post(f"/v1/gateway/runs/{run_id}/cancel")
+            check(r8.status_code == 401, r8.status_code)
+
+            # audit records the cancel actor for the scoped-key path
+            if body["cancelled_ids"]:
+                audit = state.db.fetchall("SELECT * FROM audit_log WHERE action = 'run.cancelled' AND subject_id = ?", (run_id,))
+                check(len(audit) >= 1 and any(a["actor"] == "gateway:cancel-key" for a in audit), [dict(a) for a in audit])
+            check(state.service.audit_verify()["ok"], "audit chain broken")

@@ -806,6 +806,20 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             raise GatewayError(403, "permission_error", f"this gateway key is not allowed to read runs of agent {snap['agent']!r}")
         return snap
 
+    @app.post("/v1/gateway/runs/{run_id}/cancel")
+    async def gateway_run_cancel(run_id: str, request: Request, payload: dict[str, Any] = Body(default={})):
+        """Cancel a gateway run. Scoped keys can cancel runs of their allowed agents."""
+        principal = require_gateway_auth(request)
+        reason = str(payload.get("reason") or "gateway caller cancelled")[:500] if isinstance(payload, dict) else "gateway caller cancelled"
+        snap = await asyncio.to_thread(gateway_mod.snapshot, state, run_id)
+        if not principal.is_owner and principal.allowed_agents and snap["agent"] not in principal.allowed_agents:
+            raise GatewayError(403, "permission_error", f"this gateway key is not allowed to cancel runs of agent {snap['agent']!r}")
+        actor = "owner" if principal.is_owner else f"gateway:{principal.caller}"
+        out = state.service.cancel_run(run_id, reason=reason, actor=actor)
+        state.runtime.cancel_tasks(out["cancelled_ids"])
+        state.runtime.wake()
+        return {**out, "run_status": "cancelled" if out["cancelled_ids"] else snap["status"]}
+
     # --------------------------------------------------------------- static
     static = _static_dir()
 
