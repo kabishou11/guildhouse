@@ -600,3 +600,119 @@ async def test_gateway_run_streams_llm_delta_events():
             detail2 = await wait_run(state, out["run_id"])
             check(not any(e["type"] == "llm.delta" for e in detail2["events"]), "non-gateway run emitted llm.delta")
             check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_streaming_is_live_across_turns_and_suspension():
+    """llm.delta events forward as SSE while the run works, even mid-approval-suspension."""
+    turns_of = turns
+
+    def reader(messages, tools):
+        if turns_of(messages) == 0:
+            return call("read_file", {"path": "secrets/prod.env"}, text="Inspecting the sensitive env file for key names first.")
+        return final("Reader resumed after the seal.")
+
+    def lead(messages, tools):
+        if turns_of(messages) == 0:
+            return call("read_file", {"path": "src/a.py"})
+        return final("Lead has ALPHA and can answer now.")
+
+    scripts = {"ls-reader": reader, "ls-lead": lead}
+    agents = [agent_spec("lead", "ls-lead", tools=["read_file"]), agent_spec("reader", "ls-reader", tools=["read_file"])]
+    async with Env("gw9", scripts, agents, BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # 1) mid-stream suspension: the first turn's text streams live while the run waits for a human
+            seen: list[tuple[str, dict]] = []
+            async with client.stream(
+                "POST",
+                "/v1/messages",
+                headers=owner,
+                json={
+                    "model": "agent:reader",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "Inspect the sensitive env file for key names."}],
+                    "metadata": {"guildhouse": {"wait_seconds": 1.0}},
+                },
+            ) as stream:
+                async for line in stream.aiter_lines():
+                    if line.startswith("event: "):
+                        seen.append((line[7:], {}))
+                    elif line.startswith("data: ") and seen:
+                        seen[-1] = (seen[-1][0], json.loads(line[6:]))
+            names = [e[0] for e in seen]
+            check("message_start" in names and "content_block_delta" in names, names)
+            check(names[-1] == "error" and seen[-1][1]["error"]["type"] == "guildhouse_waiting_approval", (names, seen[-1][1]))
+            check("message_stop" not in names and "message_delta" not in names, names)
+            text = "".join(e[1]["delta"]["text"] for e in seen if e[0] == "content_block_delta")
+            check("Inspecting the sensitive env file" in text, text)
+            for approval in state.service.list_approvals(status="pending"):
+                state.service.decide_approval(approval["id"], "approve", reason="live stream test", decided_by="owner")
+            state.runtime.wake()
+
+            # 2) multi-turn streaming: both turns' text arrives as deltas; the summary is the last turn
+            got: list[tuple[str, dict]] = []
+            async with client.stream(
+                "POST",
+                "/v1/messages",
+                headers=owner,
+                json={
+                    "model": "agent:lead",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "Read src/a.py then tell me ALPHA."}],
+                },
+            ) as stream:
+                async for line in stream.aiter_lines():
+                    if line.startswith("event: "):
+                        got.append((line[7:], {}))
+                    elif line.startswith("data: ") and got:
+                        got[-1] = (got[-1][0], json.loads(line[6:]))
+            names2 = [e[0] for e in got]
+            check(names2[0] == "message_start" and names2[-3:] == ["content_block_stop", "message_delta", "message_stop"], names2)
+            text2 = "".join(e[1]["delta"]["text"] for e in got if e[0] == "content_block_delta")
+            check("Lead has ALPHA" in text2 and "answer now." in text2, text2)
+            delta = next(e[1] for e in got if e[0] == "message_delta")
+            check(delta["delta"]["stop_reason"] == "end_turn" and delta["usage"]["output_tokens"] > 0, delta)
+            check(state.service.audit_verify()["ok"], "audit chain broken")
+
+
+async def test_gateway_openai_streaming_is_live_and_reports_usage():
+    """OpenAI chat.completion.chunks forward llm.delta text live; usage rides the final chunk."""
+    streamed_text = "Live OpenAI streaming answer number one. " + "B" * 40
+
+    def scout(messages, tools):
+        return final(streamed_text)
+
+    async with Env("gw10", {"os-live": scout}, [agent_spec("scout", "os-live")], BASE_FILES) as env:
+        state = env.state
+        assert state is not None
+        app = api_mod.create_app(state, manage_lifespan=False)
+        owner = {"Authorization": f"Bearer {env.cfg.token}"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            chunks: list[dict] = []
+            done = False
+            async with client.stream(
+                "POST",
+                "/v1/chat/completions",
+                headers=owner,
+                json={
+                    "model": "agent:scout",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "Stream a long answer through the OpenAI shape."}],
+                },
+            ) as stream:
+                async for line in stream.aiter_lines():
+                    if line.startswith("data: [DONE]"):
+                        done = True
+                    elif line.startswith("data: "):
+                        chunks.append(json.loads(line[6:]))
+            check(done and len(chunks) >= 4, f"done={done} chunks={len(chunks)}")
+            check(all(c["object"] == "chat.completion.chunk" for c in chunks), chunks[:1])
+            check(chunks[0]["choices"][0]["delta"].get("role") == "assistant", chunks[0])
+            text = "".join(c["choices"][0]["delta"].get("content", "") for c in chunks)
+            check(text == streamed_text, text[:80])
+            final_chunk = chunks[-1]
+            check(final_chunk["choices"][0]["finish_reason"] == "stop" and final_chunk["usage"]["total_tokens"] > 0, final_chunk)
+            check("usage" not in chunks[0], chunks[0])

@@ -780,38 +780,62 @@ def _openai_sse(data: Any) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def _completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
-    msg = message_response(snap, req)
-    text = msg["content"][0]["text"]
+def _stream_start(out: dict[str, Any], req: GatewayRequest) -> list[str]:
+    """Open the SSE message before the first live delta can be forwarded."""
+    if req.api == "openai":
+        base = {"id": _completion_id(out), "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model}
+        return [_openai_sse({**base, "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]})]
     start_message = {
-        **msg,
+        "id": out.get("message_id") or make_id("msg"),
+        "type": "message",
+        "role": "assistant",
+        "model": req.model,
         "content": [],
         "stop_reason": None,
-        "usage": {"input_tokens": msg["usage"]["input_tokens"], "output_tokens": 0},
+        "stop_sequence": None,
+        "usage": {"input_tokens": 0, "output_tokens": 0},
     }
-    events = [
+    return [
         sse("message_start", {"type": "message_start", "message": start_message}),
         sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
     ]
-    for i in range(0, len(text), 600):
-        events.append(
-            sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[i : i + 600]}})
-        )
-    events.extend(
-        [
-            sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
-            sse(
-                "message_delta",
-                {
-                    "type": "message_delta",
-                    "delta": {"stop_reason": msg["stop_reason"], "stop_sequence": None},
-                    "usage": {"output_tokens": msg["usage"]["output_tokens"]},
-                },
-            ),
-            sse("message_stop", {"type": "message_stop"}),
+
+
+def _text_delta_events(text: str, out: dict[str, Any], req: GatewayRequest) -> list[str]:
+    if req.api == "openai":
+        base = {"id": _completion_id(out), "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model}
+        return [
+            _openai_sse({**base, "choices": [{"index": 0, "delta": {"content": text[i : i + 600]}, "finish_reason": None}]})
+            for i in range(0, len(text), 600)
         ]
-    )
-    return events
+    return [
+        sse("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text[i : i + 600]}})
+        for i in range(0, len(text), 600)
+    ]
+
+
+def _stream_close(snap: dict[str, Any], out: dict[str, Any], req: GatewayRequest) -> list[str]:
+    usage = snap.get("usage") or {}
+    if req.api == "openai":
+        base = {"id": _completion_id(out), "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model}
+        finish = "stop" if snap["status"] == "completed" else "length"
+        return [
+            _openai_sse({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}], "usage": _openai_usage(snap)}),
+            _openai_sse(None),
+        ]
+    finish = "end_turn" if snap["status"] == "completed" else "max_tokens"
+    return [
+        sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        sse(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": finish, "stop_sequence": None},
+                "usage": {"output_tokens": int(usage.get("output_tokens", 0))},
+            },
+        ),
+        sse("message_stop", {"type": "message_stop"}),
+    ]
 
 
 def _completion_id(snap: dict[str, Any]) -> str:
@@ -843,49 +867,80 @@ def openai_completion(snap: dict[str, Any], req: GatewayRequest) -> dict[str, An
     }
 
 
-def _openai_completed_events(snap: dict[str, Any], req: GatewayRequest) -> list[str]:
-    base = {"id": _completion_id(snap), "object": "chat.completion.chunk", "created": int(time.time()), "model": req.model}
-    text = snap.get("summary") or ""
-    events = [_openai_sse({**base, "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}]})]
-    for i in range(0, len(text), 600):
-        events.append(_openai_sse({**base, "choices": [{"index": 0, "delta": {"content": text[i : i + 600]}, "finish_reason": None}]}))
-    finish = "stop" if snap["status"] == "completed" else "length"
-    events.append(_openai_sse({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}], "usage": _openai_usage(snap)}))
-    events.append(_openai_sse(None))
-    return events
+def _new_deltas(state: AppState, session_id: str, cursor: int) -> tuple[int, list[str]]:
+    """llm.delta texts for a session after the seq cursor, oldest first."""
+    rows = state.db.fetchall(
+        "SELECT session_seq, payload FROM events WHERE session_id = ? AND type = 'llm.delta' AND session_seq > ? ORDER BY session_seq ASC LIMIT 500",
+        (session_id, cursor),
+    )
+    texts: list[str] = []
+    for row in rows:
+        cursor = int(row["session_seq"])
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        text = str(payload.get("text") or "")
+        if text:
+            texts.append(text)
+    return cursor, texts
 
 
 async def stream_events(state: AppState, out: dict[str, Any], req: GatewayRequest, wait_s: float):
-    """Stream the run result: Anthropic SSE events by default, OpenAI chat chunks for api='openai'."""
-    run_id = out["run_id"]
+    """Token-by-token SSE: llm.delta events from the gateway run stream live, in both protocols."""
+    run_id, session_id = out["run_id"], out["session_id"]
     openai = req.api == "openai"
     deadline = time.monotonic() + max(0.0, wait_s)
     last_ping = time.monotonic()
+    cursor = 0
+    streamed = ""
+    started = False
+
+    def delta_events(text: str) -> list[str]:
+        nonlocal started
+        events = _stream_start(out, req) if not started else []
+        started = True
+        return events + _text_delta_events(text, out, req)
+
+    def error_events(err: GatewayError) -> list[str]:
+        if openai:
+            body = OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra).payload()["error"]
+            return [_openai_sse({"error": body}), _openai_sse(None)]
+        return [sse("error", err.payload())]
+
     while True:
         snap = await asyncio.to_thread(snapshot, state, run_id)
+        cursor, texts = await asyncio.to_thread(_new_deltas, state, session_id, cursor)
+        for text in texts:
+            streamed += text
+            for event in delta_events(text):
+                yield event
         if snap["status"] in TERMINAL_STATUSES:
             err = terminal_error(snap)
-            if openai:
-                if err is not None:
-                    yield _openai_sse({"error": OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra).payload()["error"]})
-                    yield _openai_sse(None)
-                else:
-                    for chunk in _openai_completed_events(snap, req):
-                        yield chunk
-            elif err is not None:
-                yield sse("error", err.payload())
-            else:
-                for chunk in _completed_events(snap, req):
-                    yield chunk
+            if err is not None:
+                for event in error_events(err):
+                    yield event
+                return
+            summary = snap.get("summary") or ""
+            # Single-turn runs: the streamed text is the summary. Multi-turn runs streamed
+            # every utterance (the summary is the last one), so only a missing tail remains.
+            if summary and not streamed.endswith(summary):
+                remainder = summary[len(streamed):] if summary.startswith(streamed) else ("" if streamed else summary)
+                if remainder:
+                    for event in delta_events(remainder):
+                        yield event
+            if not started:
+                for event in _stream_start(out, req):
+                    yield event
+                started = True
+            for event in _stream_close(snap, out, req):
+                yield event
             return
         now = time.monotonic()
         if now >= deadline:
             err = timeout_error(snap)
-            if openai:
-                yield _openai_sse({"error": OpenAIError(err.status_code, err.error_type, err.message, extra=err.extra).payload()["error"]})
-                yield _openai_sse(None)
-            else:
-                yield sse("error", err.payload())
+            for event in error_events(err):
+                yield event
             return
         if now - last_ping >= PING_INTERVAL_S:
             last_ping = now

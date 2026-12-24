@@ -205,15 +205,19 @@ Non-streaming success (`200`):
 
 ### Streaming (`stream: true`)
 
-`Content-Type: text/event-stream`. The gateway SSE itself still delivers the final answer once the run finishes;
-while the run executes, its model text streams into the session event log (`llm.delta`) and the WebUI run timeline
-shows it live. Event sequence:
+`Content-Type: text/event-stream`. **Token-by-token**: the run's `llm.delta` events are forwarded as SSE deltas
+while the model streams, so text arrives live in both protocols. `message_start` opens the stream as soon as the
+first delta lands (Anthropic `usage.input_tokens` is 0 there — totals arrive in `message_delta` / the final OpenAI
+chunk); pings keep the connection warm while the run queues, works or waits for a human approval. If the run
+suspends mid-stream the already-streamed text stays on the wire and the deadline still ends with one `error` event.
+For multi-turn agents (tool use), the deltas carry the root agent's utterances across turns; the non-streaming
+response returns only the final summary. Event sequence:
 
 ```text
-event: ping                (while the run is queued / running / waiting, every 10 s)
-event: message_start
+event: ping                (while the run is queued / waiting, every 10 s)
+event: message_start        (as soon as the first live delta arrives)
 event: content_block_start
-event: content_block_delta (one or more text_delta chunks)
+event: content_block_delta (live text_delta chunks, token by token)
 event: content_block_stop
 event: message_delta       (stop_reason + output_tokens)
 event: message_stop
@@ -359,9 +363,9 @@ instead.
 - **Bounded transcript memory, not semantic memory.** `thread_id` keeps the last few exchanges (untrusted-wrapped);
   it is not a vector store or shared team memory. For durable structured state across agents, use Topics
   (`topic_update`).
-- **Gateway SSE is not yet token-by-token.** Providers stream and gateway-origin runs emit live `llm.delta` events
-  (coalesced in the run timeline as “streamed N chunks”), but `POST /v1/messages` and `/v1/chat/completions` still
-  send the final answer after the run finishes.
+- **Streaming usage is partial.** Anthropic `message_start` carries `input_tokens: 0` (totals only arrive in
+  `message_delta`), and multi-turn runs stream every root-agent utterance while the non-streaming response returns
+  only the final summary.
 - **Single owner admin; scoped keys are capability tokens.** Gateway keys bound callers to agents, budget/spend/wait
   ceilings, a per-key request rate (in-process, resets on restart) and isolated thread namespaces, and the Gateway page
   / call log report per-key calls and spend — but there is no billing-grade per-model breakdown, no per-key
