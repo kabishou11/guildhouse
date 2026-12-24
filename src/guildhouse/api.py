@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,27 @@ from .service import BadRequest, Conflict, NotFound, ServiceError
 from .state import AppState
 
 STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+class _BodyTooLarge(Exception):
+    def __init__(self, limit: int):
+        super().__init__(str(limit))
+        self.limit = limit
+
+
+async def _read_bounded(request: Request, limit: int) -> bytes:
+    """Read a request body without ever buffering more than ``limit`` bytes."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise _BodyTooLarge(limit)
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise _BodyTooLarge(limit)
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _static_dir() -> Path:
@@ -139,12 +161,14 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
         if principal.is_owner or not principal.key_id or not principal.rate_limit_rpm:
             return
         if not key_limiter.allow(principal.key_id, principal.rate_limit_rpm):
+            # Report when the oldest hit leaves the window, not a blanket 60 s.
+            remaining = max(1, math.ceil(key_limiter.retry_after(principal.key_id)))
             error_cls = OpenAIError if openai else GatewayError
             raise error_cls(
                 429,
                 "rate_limit_error",
                 f"gateway key {principal.caller!r} exceeded its rate limit ({principal.rate_limit_rpm} requests/minute)",
-                headers={"Retry-After": "60"},
+                headers={"Retry-After": str(min(60, remaining))},
             )
 
     # ------------------------------------------------------------- public
@@ -155,8 +179,9 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.post("/api/v1/hooks/{trigger_id}")
     async def webhook_trigger(trigger_id: str, request: Request):
         """Public webhook ingress authenticated by HMAC-SHA256, not the owner token."""
-        raw = await request.body()
-        if len(raw) > MAX_WEBHOOK_BODY:
+        try:
+            raw = await _read_bounded(request, MAX_WEBHOOK_BODY)
+        except _BodyTooLarge:
             return JSONResponse({"error": {"code": "payload_too_large", "message": f"webhook body exceeds {MAX_WEBHOOK_BODY} bytes"}}, status_code=413)
         try:
             out = state.automations.handle_webhook(
@@ -175,8 +200,9 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
     @app.post("/api/v1/channels/{channel_id}/events")
     async def channel_events(channel_id: str, request: Request):
         """Provider ingress (Slack/Feishu/webhook channel). Authenticated by the provider adapter, not the owner token."""
-        raw = await request.body()
-        if len(raw) > MAX_CHANNEL_EVENT_BODY:
+        try:
+            raw = await _read_bounded(request, MAX_CHANNEL_EVENT_BODY)
+        except _BodyTooLarge:
             return JSONResponse({"error": {"code": "payload_too_large", "message": f"channel event exceeds {MAX_CHANNEL_EVENT_BODY} bytes"}}, status_code=413)
         status_code, body = await state.channels.handle_provider_event(channel_id, request.headers, raw)
         if body.get("status") == "queued":
@@ -681,7 +707,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             "X-Guildhouse-Session-Id": out["session_id"],
             "X-Guildhouse-Agent": req.agent_ref,
         }
-        if req.thread_id and req.thread_id.isascii():
+        if req.thread_id and gateway_mod.header_safe(req.thread_id):
             base_headers["X-Guildhouse-Thread"] = req.thread_id
         if req.stream:
             stream = gateway_mod.stream_events(state, out, req, wait_s)
@@ -722,7 +748,7 @@ def create_app(state: AppState, *, manage_lifespan: bool = True) -> FastAPI:
             "X-Guildhouse-Session-Id": out["session_id"],
             "X-Guildhouse-Agent": req.agent_ref,
         }
-        if req.thread_id and req.thread_id.isascii():
+        if req.thread_id and gateway_mod.header_safe(req.thread_id):
             base_headers["X-Guildhouse-Thread"] = req.thread_id
         if req.stream:
             stream = gateway_mod.stream_events(state, out, req, wait_s)

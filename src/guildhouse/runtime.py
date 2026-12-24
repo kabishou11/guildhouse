@@ -954,7 +954,9 @@ class Runtime:
                     continue  # approval creation / denial is handled in the write phase
             try:
                 result = await asyncio.wait_for(
-                    asyncio.to_thread(execute_read_tool, name, parsed, self.config.workspace.as_posix(), scope_paths),
+                    # The worker also carries a deadline so the thread itself stops even
+                    # when the await is cancelled first (empty-dir trees yield no files).
+                    asyncio.to_thread(execute_read_tool, name, parsed, self.config.workspace.as_posix(), scope_paths, self.READ_TOOL_TIMEOUT_S),
                     timeout=self.READ_TOOL_TIMEOUT_S,
                 )
                 out[item["id"]] = {"result": result, "parsed": parsed}

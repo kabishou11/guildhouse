@@ -1383,6 +1383,9 @@ def gateway_key_set(
         payload["allowed_agents"] = list(agent)
     for field, value in (("max_budget_usd", max_budget), ("max_spend_usd", max_spend), ("max_wait_s", max_wait), ("rate_limit_rpm", rate_limit)):
         if value is not None:
+            if value < 0:
+                console.print(f"[red]{field} must not be negative — use 0 to clear the limit.[/red]")
+                raise typer.Exit(1)
             payload[field] = value if value > 0 else None
     if not payload:
         console.print("[red]Nothing to update.[/red] Pass --agent/--all-agents or a limit (use 0 to clear).")

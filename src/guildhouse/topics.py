@@ -419,8 +419,8 @@ class TopicService:
                     raise TopicPolicyError(f"agent {agent_name!r} is not a participant of topic {topic_id!r}")
                 if brief is not None or waiting_on is not None or result_ready:
                     raise TopicPolicyError("only the responsible agent may update the brief, waiting state or publish a result")
-            if topic["status"] == "archived" and (brief is not None or waiting_on is not None or result_ready):
-                raise Conflict("topic is archived; ask the owner to reopen it before updating")
+            if topic["status"] in ("archived", "resolved") and (brief is not None or waiting_on is not None or result_ready):
+                raise Conflict(f"topic is {topic['status']}; ask the owner to reopen it before updating")
             if if_version is not None and int(if_version) != int(topic["brief_version"]):
                 raise Conflict(f"brief version mismatch: current is v{topic['brief_version']}, got v{if_version}")
             if brief is not None:

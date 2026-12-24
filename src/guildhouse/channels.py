@@ -212,7 +212,17 @@ class SlackAdapter:
         token = _env(config.get("bot_token_env", "SLACK_BOT_TOKEN"))
         api_base = str(config.get("api_base") or "https://slack.com/api").rstrip("/")
         payload: dict[str, Any] = {"channel": outbox["external_conversation_id"], "text": outbox["body"]}
-        thread = outbox.get("thread_id") or outbox.get("reply_to_external_id")
+
+        def _thread_ts(value: str | None) -> str | None:
+            # Slack wants the parent message's raw `ts`; our stored ids look like "slack:<channel>:<ts>".
+            if not value:
+                return None
+            if value.startswith("slack:"):
+                parts = value.split(":")
+                return parts[2] if len(parts) >= 3 else None
+            return value
+
+        thread = _thread_ts(outbox.get("thread_id")) or _thread_ts(outbox.get("reply_to_external_id"))
         if thread:
             payload["thread_ts"] = thread
         try:

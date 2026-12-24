@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import secrets
 import tomllib
@@ -242,21 +243,30 @@ def load_config(data_dir: Path | str, env: dict[str, str] | None = None) -> Conf
     retry_raw = env.get("GUILDHOUSE_OUTBOX_RETRY_S")
     if retry_raw is not None:
         try:
-            cfg.outbox_retry_base_s = max(0.0, float(retry_raw))
+            value = float(retry_raw)
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_OUTBOX_RETRY_S must be a number") from exc
+        if not math.isfinite(value):
+            raise ConfigError("GUILDHOUSE_OUTBOX_RETRY_S must be a finite number")
+        cfg.outbox_retry_base_s = max(0.0, value)
     drain_raw = env.get("GUILDHOUSE_DRAIN_SECONDS")
     if drain_raw is not None:
         try:
-            cfg.drain_s = max(0.0, float(drain_raw))
+            value = float(drain_raw)
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_DRAIN_SECONDS must be a number") from exc
+        if not math.isfinite(value):
+            raise ConfigError("GUILDHOUSE_DRAIN_SECONDS must be a finite number")
+        cfg.drain_s = max(0.0, value)
     gateway_wait_raw = env.get("GUILDHOUSE_GATEWAY_WAIT_S")
     if gateway_wait_raw is not None:
         try:
-            cfg.gateway_wait_s = min(600.0, max(0.0, float(gateway_wait_raw)))
+            value = float(gateway_wait_raw)
         except ValueError as exc:
             raise ConfigError("GUILDHOUSE_GATEWAY_WAIT_S must be a number") from exc
+        if not math.isfinite(value):
+            raise ConfigError("GUILDHOUSE_GATEWAY_WAIT_S must be a finite number")
+        cfg.gateway_wait_s = min(600.0, max(0.0, value))
 
     workspace_override = env.get("GUILDHOUSE_WORKSPACE")
     if workspace_override:

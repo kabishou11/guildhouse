@@ -4,6 +4,14 @@ All notable changes to Guildhouse are documented here. The format follows Keep a
 
 ## [Unreleased]
 
+### Fixed — Codex automated review findings (PRs #1–#24, see docs/CODE_REVIEW.md C-01..C-18)
+
+- Resolved (not just archived) topics reject brief/waiting/result mutations before any write; org cycle detection is bounded by a visited set instead of 100 iterations; build requires `hatchling>=1.27` for PEP 639 `license-files`.
+- Public ingress bodies are size-capped while streaming (`_read_bounded` on webhooks and channel events) instead of buffering first; schedules update `last_run_at` on every occurrence; one-shot GitHub triggers stop after the first fire in a poll, polls landing after a disable apply nothing, and due triggers are filtered in SQL before the LIMIT.
+- Slack replies use the parent message's raw `ts` (internal `slack:<channel>:<ts>` ids are parsed); channel runs scan the raw inbound text for injection flags (no more false flags from the untrusted envelope itself); read-tool workers carry a traversal deadline + directory cap so threads stop even when their await is cancelled first.
+- Gateway: child approvals surface as the documented 409 at the deadline; `X-Guildhouse-Thread` only echoes header-safe printable ASCII; `Retry-After` reports the remaining rate-limit window; implicit budgets clamp to the agent's charter cap for both key ceilings and remaining lifetime allowance; `guild gateway set` rejects negative limits (0 still clears); the streaming usage fallback counts wide (CJK) characters as ~1 token each.
+- New `tests/test_codex_review.py` (20 tests); two findings needed no change (v0.1.0 already stamped `user_version`; the charter-cap clamp landed in #21).
+
 ### Added — gateway ingress: harness-independent persistent subagents as a model endpoint
 
 - `POST /v1/messages` — Anthropic Messages-compatible ingress: `model="agent:<name>"` turns a request into a durable gateway-origin message + governed root run (same charter, budgets, approvals, audit and crash semantics as `assign`), returning the run's final summary as an assistant message (non-streaming) or an Anthropic SSE event sequence (`stream: true`).

@@ -268,10 +268,11 @@ async def test_gateway_key_rate_limit_and_calls_total():
             before = state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"]
             rr = await client.post("/v1/messages", headers=hdr, json=msg)
             check(rr.status_code == 429 and rr.json()["error"]["type"] == "rate_limit_error", rr.text)
-            check("rate limit" in rr.json()["error"]["message"] and rr.headers.get("retry-after") == "60", (rr.text[:200], rr.headers.get("retry-after")))
+            retry_after = int(rr.headers.get("retry-after", "0"))
+            check("rate limit" in rr.json()["error"]["message"] and 1 <= retry_after <= 60, (rr.text[:200], rr.headers.get("retry-after")))
             check(state.db.fetchone("SELECT COUNT(*) AS n FROM runs")["n"] == before, "rate-limited call created a run")
             rr = await client.post("/v1/chat/completions", headers=hdr, json=msg)
-            check(rr.status_code == 429 and rr.json()["error"]["code"] == "rate_limit_error" and rr.headers.get("retry-after") == "60", rr.text)
+            check(rr.status_code == 429 and rr.json()["error"]["code"] == "rate_limit_error" and 1 <= int(rr.headers.get("retry-after", "0")) <= 60, rr.text)
             # non-model routes are not counted or limited; the owner token is unaffected
             rr = await client.get("/v1/models", headers=hdr)
             check(rr.status_code == 200, rr.text)
